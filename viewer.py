@@ -504,13 +504,22 @@ PAGINATOR_VIEW = PersistentImagePaginator()
 # đầu — ngưỡng này chỉ để chống 1 người cố tình báo bừa ảnh còn dùng tốt.
 REPORT_DELETE_THRESHOLD = 3
 
+def _seen_image_url(interaction: discord.Interaction):
+    """URL ảnh trên chính tin nhắn người bấm đang nhìn (None nếu không có)."""
+    embeds = getattr(interaction.message, "embeds", None)
+    return embeds[0].image.url if embeds else None
+
+
 async def _do_vote(interaction: discord.Interaction, up: bool):
     """Nút 👍 / 👎: ai thấy ảnh cũng bầu được. Lấy URL từ chính embed người bấm
-    đang nhìn (không đọc index trong phiên, vì chủ phiên có thể vừa chuyển ảnh)."""
+    đang nhìn (không đọc index trong phiên, vì chủ phiên có thể vừa chuyển ảnh).
+    Admin bấm 👎 = xoá luôn ảnh, giống nút "Báo lỗi"."""
+    if not up and is_admin(interaction.user.id):
+        await _do_report_image(interaction)
+        return
     if not await _timed_defer(interaction):
         return
-    embeds = interaction.message.embeds
-    url = embeds[0].image.url if embeds else None
+    url = _seen_image_url(interaction)
     if not url:
         await interaction.followup.send("⚠️ Không xác định được ảnh đang xem.", ephemeral=True)
         return
@@ -539,13 +548,20 @@ async def _do_report_image(interaction: discord.Interaction):
         return
 
     message_id = str(interaction.message.id)
+    seen = _seen_image_url(interaction)
+    # Admin: xoá NGAY đúng ảnh đang nhìn, không phụ thuộc phiên còn hay mất.
+    if seen and is_admin(interaction.user.id):
+        await bot.loop.run_in_executor(None, db.block_images, [seen], "admin")
     async with _session_lock(message_id):
-        await _report_image_locked(interaction, message_id)
+        await _report_image_locked(interaction, message_id, seen)
 
 
-async def _report_image_locked(interaction: discord.Interaction, message_id: str):
+async def _report_image_locked(interaction: discord.Interaction, message_id: str, seen: str = None):
     session = await bot.loop.run_in_executor(None, db.get_paginator_session, message_id)
     if not session:
+        if seen and is_admin(interaction.user.id):
+            await interaction.followup.send("🚫 Đã xoá ảnh khỏi kho và chặn không crawl lại.", ephemeral=True)
+            return
         await interaction.followup.send("⚠️ Không tìm thấy dữ liệu phiên xem ảnh này nữa.", ephemeral=True)
         return
     admin = is_admin(interaction.user.id)  # admin dọn được ảnh rác trong phiên của bất kỳ ai
@@ -570,6 +586,9 @@ async def _report_image_locked(interaction: discord.Interaction, message_id: str
         await interaction.followup.send("⚠️ Không xác định được ảnh đang xem.", ephemeral=True)
         return
     url = entries[index]["url"] if is_random else entries[index]
+    # Chủ phiên có thể vừa chuyển ảnh: luôn xử lý đúng ảnh người bấm đang nhìn.
+    if seen and seen in [e["url"] if is_random else e for e in entries]:
+        url = seen
 
     # 1) Admin bấm, link CHẮC CHẮN đã chết (404/410), hoặc đủ
     #    REPORT_DELETE_THRESHOLD người khác nhau cùng báo -> chặn vĩnh viễn + xoá.

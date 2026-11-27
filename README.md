@@ -165,7 +165,7 @@ hưởng.
 
 **Nút 🚫 Báo lỗi:** gỡ ảnh khỏi phiên và chuyển sang ảnh khác. Ảnh bị **xoá và
 chặn vĩnh viễn** (collection `blocked_images`, không crawl lại) khi: admin bấm
-(1 lần, dùng được cả trong phiên của người khác), bot thấy link đã chết (HTTP
+nút này hoặc 👎 (1 lần, dùng được cả trong phiên của người khác), bot thấy link đã chết (HTTP
 404/410), hoặc đủ **3 người khác nhau** cùng báo (`REPORT_DELETE_THRESHOLD`).
 Chưa có lệnh bỏ chặn: muốn bỏ phải xoá document trong `blocked_images`. Tin nhắn
 cũ sẽ có nút này sau lần bấm Trước/Sau đầu tiên.

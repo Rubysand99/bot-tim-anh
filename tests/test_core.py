@@ -240,8 +240,8 @@ class ReportAndStreakTests(unittest.TestCase):
 
 
 class ReportButtonTests(unittest.TestCase):
-    def _run(self, session, broken, reports=0, next_url="http://x/new.jpg"):
-        calls = {"deleted": [], "removed": [], "index": [], "edits": [], "followups": [], "confirmed": []}
+    def _run(self, session, broken, reports=0, next_url="http://x/new.jpg", seen=None, action="report"):
+        calls = {"deleted": [], "removed": [], "index": [], "edits": [], "followups": [], "confirmed": [], "voted": []}
 
         async def defer(*a, **k):
             return True
@@ -256,7 +256,8 @@ class ReportButtonTests(unittest.TestCase):
             return next_url
 
         interaction = SimpleNamespace(
-            message=SimpleNamespace(id=42), user=SimpleNamespace(id=7),
+            message=SimpleNamespace(
+                id=42, embeds=[SimpleNamespace(image=SimpleNamespace(url=seen))] if seen else []), user=SimpleNamespace(id=7),
             data={"custom_id": "paginator:report"}, channel=None,
             edit_original_response=edit, followup=SimpleNamespace(send=followup),
         )
@@ -264,6 +265,7 @@ class ReportButtonTests(unittest.TestCase):
             get_paginator_session=lambda mid: session,
             block_images=lambda urls, reason: calls["deleted"].extend(urls),
             report_image=lambda url, uid: reports,
+            vote_image=lambda url, uid, up: calls["voted"].append(url) or (0, 1),
             remove_url_from_session=lambda mid, url: calls["removed"].append(url),
             update_paginator_index=lambda mid, i: calls["index"].append(i),
             confirm_image_sent=lambda url: calls["confirmed"].append(url),
@@ -277,7 +279,10 @@ class ReportButtonTests(unittest.TestCase):
                 patch.object(viewer, "_check_broken", lambda u: u if broken else None), \
                 patch.object(viewer, "_fetch_next_image_url", fetch_next), \
                 patch.object(viewer, "_build_image_embed", lambda label, url: url):
-            run(viewer._do_report_image(interaction))
+            if action == "dislike":
+                run(viewer._do_vote(interaction, False))
+            else:
+                run(viewer._do_report_image(interaction))
         return calls
 
     def _session(self, images, index):
@@ -310,6 +315,18 @@ class ReportButtonTests(unittest.TestCase):
             c = self._run(s, broken=False)
         self.assertEqual(c["deleted"], ["a"])
         self.assertIn("chặn", c["followups"][0])
+
+    def test_admin_dislike_deletes_the_image_on_screen(self):
+        # Chủ phiên đã chuyển sang "b" nhưng admin đang nhìn "a" -> xoá "a".
+        with patch.object(viewer, "is_admin", lambda uid: True):
+            c = self._run(self._session(["a", "b"], 1), broken=False, seen="a", action="dislike")
+        self.assertEqual(set(c["deleted"]), {"a"})
+        self.assertEqual(c["removed"], ["a"])
+
+    def test_normal_user_dislike_only_votes(self):
+        with patch.object(viewer, "is_admin", lambda uid: False):
+            c = self._run(self._session(["a"], 0), broken=False, seen="a", action="dislike")
+        self.assertEqual((c["deleted"], c["voted"]), ([], ["a"]))
 
     def test_other_users_cannot_report(self):
         s = self._session(["a"], 0)
