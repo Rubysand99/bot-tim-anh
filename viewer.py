@@ -483,6 +483,14 @@ class PersistentImagePaginator(discord.ui.View):
     async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _paginator_navigate(interaction, +1, self)
 
+    @discord.ui.button(label="👍", style=discord.ButtonStyle.secondary, custom_id="paginator:like")
+    async def like_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _do_vote(interaction, True)
+
+    @discord.ui.button(label="👎", style=discord.ButtonStyle.secondary, custom_id="paginator:dislike")
+    async def dislike_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _do_vote(interaction, False)
+
     @discord.ui.button(label="🚫 Báo lỗi", style=discord.ButtonStyle.danger, custom_id="paginator:report")
     async def report_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _do_report_image(interaction)
@@ -495,6 +503,31 @@ PAGINATOR_VIEW = PersistentImagePaginator()
 # admin báo hoặc bot thấy chắc chắn đã chết (HTTP 404/410) thì xoá ngay từ lần báo
 # đầu — ngưỡng này chỉ để chống 1 người cố tình báo bừa ảnh còn dùng tốt.
 REPORT_DELETE_THRESHOLD = 3
+
+async def _do_vote(interaction: discord.Interaction, up: bool):
+    """Nút 👍 / 👎: ai thấy ảnh cũng bầu được. Lấy URL từ chính embed người bấm
+    đang nhìn (không đọc index trong phiên, vì chủ phiên có thể vừa chuyển ảnh)."""
+    if not await _timed_defer(interaction):
+        return
+    embeds = interaction.message.embeds
+    url = embeds[0].image.url if embeds else None
+    if not url:
+        await interaction.followup.send("⚠️ Không xác định được ảnh đang xem.", ephemeral=True)
+        return
+    try:
+        counts = await bot.loop.run_in_executor(None, db.vote_image, url, interaction.user.id, up)
+    except Exception as e:
+        logger.warning(f"Lỗi ghi phiếu bầu ảnh: {e}")
+        await interaction.followup.send("⚠️ Chưa ghi được phiếu, thử lại sau nhé.", ephemeral=True)
+        return
+    if counts is None:
+        await interaction.followup.send("⚠️ Ảnh này không còn trong kho.", ephemeral=True)
+        return
+    icon = "👍" if up else "👎"
+    await interaction.followup.send(
+        f"{icon} Đã ghi phiếu của bạn. Ảnh này: 👍 {counts[0]} · 👎 {counts[1]}", ephemeral=True
+    )
+
 
 NSFW_BLOCKED_TEXT = "🔞 Chủ đề này giờ chỉ xem được ở kênh đã đánh dấu Age-Restricted (NSFW)."
 
@@ -642,7 +675,15 @@ class EphemeralImagePaginator(discord.ui.View):
     async def save_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _do_epaginator_save(interaction)
 
-    @discord.ui.button(label="🚫 Báo lỗi", style=discord.ButtonStyle.danger, custom_id="epaginator:report")
+    @discord.ui.button(label="👍", style=discord.ButtonStyle.secondary, custom_id="epaginator:like", row=1)
+    async def like_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _do_vote(interaction, True)
+
+    @discord.ui.button(label="👎", style=discord.ButtonStyle.secondary, custom_id="epaginator:dislike", row=1)
+    async def dislike_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _do_vote(interaction, False)
+
+    @discord.ui.button(label="🚫 Báo lỗi", style=discord.ButtonStyle.danger, custom_id="epaginator:report", row=1)
     async def report_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _do_report_image(interaction)
 
@@ -694,6 +735,10 @@ async def _do_epaginator_save(interaction: discord.Interaction):
         dm_error_text = f"Lỗi không xác định khi gửi tin nhắn riêng: {e}"
 
     if dm_ok:
+        try:
+            await bot.loop.run_in_executor(None, db.add_image_saver, url, interaction.user.id)
+        except Exception as e:
+            logger.warning(f"Lỗi ghi lượt lưu ảnh: {e}")
         await interaction.followup.send("✅ Đã gửi ảnh vào tin nhắn riêng (DM) của bạn.", ephemeral=True)
         return
 

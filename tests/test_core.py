@@ -63,7 +63,8 @@ class StructureTests(unittest.TestCase):
 
     def test_dispatch_table_has_all_buttons(self):
         for cid in ("paginator:prev", "paginator:next", "paginator:report", "epaginator:prev",
-                    "epaginator:next", "epaginator:save", "epaginator:report", "showcase:start"):
+                    "epaginator:next", "epaginator:save", "epaginator:report", "showcase:start",
+                    "paginator:like", "paginator:dislike", "epaginator:like", "epaginator:dislike"):
             self.assertIn(cid, entry._COMPONENT_DISPATCH_TABLE)
 
 
@@ -141,6 +142,12 @@ class ClaimTests(unittest.TestCase):
         def find_one_and_update(self, flt, upd, return_document=None):
             self.claims.append((flt, upd))
             return None if flt["_id"] in self.lose_ids else {"_id": flt["_id"], "image_url": "b"}
+
+    def setUp(self):
+        # Test việc "chiếm" ảnh, tắt phần ưu tiên ngẫu nhiên (test riêng bên dưới).
+        p = patch.object(db, "FAVORITE_PICK_RATIO", 0)
+        p.start()
+        self.addCleanup(p.stop)
 
     def _with(self, coll):
         return patch.object(db, "get_db", lambda: {db.COLLECTION_NAME: coll})
@@ -512,6 +519,58 @@ class BlockedImageTests(unittest.TestCase):
                              lambda *a, **k: (["http://x/bad", "http://x/good"], None)):
             self.assertEqual(crawl_job._crawl_one_keyword("meo", "cat", coll), (1, 0, False))
         self.assertEqual(inserted, ["http://x/good"])
+
+
+class FavoriteTests(unittest.TestCase):
+    def _pick(self, roll, results):
+        queries = []
+
+        def claim(query, reserve=False):
+            queries.append(query)
+            return results.pop(0)
+
+        with patch.object(db.random, "random", lambda: roll), patch.object(db, "_claim_matching", claim):
+            return db._claim_random_image({"category": "meo"}), queries
+
+    def test_favored_roll_tries_liked_images_first(self):
+        doc, q = self._pick(0.1, ["liked"])
+        self.assertEqual((doc, len(q)), ("liked", 1))
+        self.assertIn("score", q[0])
+
+    def test_falls_back_when_no_liked_image(self):
+        doc, q = self._pick(0.1, [None, "any"])
+        self.assertEqual(doc, "any")
+        self.assertNotIn("score", q[1])
+
+    def test_other_rolls_pick_from_everything(self):
+        doc, q = self._pick(0.9, ["any"])
+        self.assertNotIn("score", q[0])
+
+    def test_hidden_images_are_unavailable(self):
+        self.assertEqual(db._available_query("meo")["hidden"], {"$ne": True})
+
+    def _vote(self, up):
+        interaction = FakeInteraction()
+        interaction.message = SimpleNamespace(embeds=[SimpleNamespace(image=SimpleNamespace(url="u"))])
+        calls = []
+
+        async def defer(*a, **k):
+            return True
+
+        async def send(msg, ephemeral=False):
+            interaction.log.append((msg, ephemeral))
+
+        interaction.followup = SimpleNamespace(send=send)
+        viewer.db = SimpleNamespace(vote_image=lambda *a: calls.append(a) or (2, 1))
+        with patch.object(viewer, "_timed_defer", defer):
+            run(viewer._do_vote(interaction, up))
+        return calls, interaction.log
+
+    def test_vote_uses_image_on_screen_and_replies_privately(self):
+        calls, log = self._vote(False)
+        self.assertEqual(calls, [("u", 7, False)])
+        self.assertTrue(log[0][1])
+        self.assertIn("👎 1", log[0][0])
 
 
 if __name__ == "__main__":

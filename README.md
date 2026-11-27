@@ -168,6 +168,12 @@ chặn vĩnh viễn** (collection `blocked_images`, không crawl lại) khi: adm
 Chưa có lệnh bỏ chặn: muốn bỏ phải xoá document trong `blocked_images`. Tin nhắn
 cũ sẽ có nút này sau lần bấm Trước/Sau đầu tiên.
 
+**Nút 👍 / 👎 (v1.15.0):** ai thấy ảnh cũng bầu được, mỗi người 1 phiếu/ảnh (bấm
+nút kia là đổi phiếu). Điểm = 👍 + 2 × số người "Lưu ảnh" − 👎. Khoảng 70% lượt
+lấy ảnh ưu tiên ảnh có điểm từ 1 trở lên, còn lại ngẫu nhiên. Ảnh có từ 3 👎 và
+👎 nhiều hơn 👍 thì ngừng gửi (không xoá). `/cleanup` không xoá ảnh được thích vì
+gửi nhiều. Các hằng số nằm trong `db.py`.
+
 **Ảnh tải trước (v1.12.0):** để nút "Sau" phản hồi nhanh, bot tải trước ảnh kế
 tiếp nhưng chỉ *giữ chỗ* 10 phút (`RESERVE_MINUTES`); ảnh chỉ được tính là "đã
 gửi" (tăng `sent_count`, bắt đầu cooldown 1 tiếng) khi người dùng thật sự bấm

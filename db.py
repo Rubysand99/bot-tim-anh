@@ -8,6 +8,7 @@ Dùng chung Atlas cluster với Rudeus Bot, nhưng tách riêng database
 import functools
 import logging
 import os
+import random
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -97,6 +98,7 @@ def _available_query(category: str = None, exclude_urls: list = None) -> dict:
             {"last_sent_at": None},
             {"last_sent_at": {"$lt": cooldown_before}},
         ],
+        "hidden": {"$ne": True},  # bị nhiều người 👎 -> ngừng gửi
     }
     if category is not None:
         query["category"] = category
@@ -116,7 +118,27 @@ CLAIM_MAX_ATTEMPTS = 5
 RESERVE_MINUTES = 10
 
 
+# --- Bình chọn ảnh ---
+FAVORITE_PICK_RATIO = 0.7   # tỉ lệ lượt bốc ưu tiên nhóm ảnh được thích
+FAVORITE_MIN_SCORE = 1      # score từ mức này trở lên là "được thích"
+SAVE_WEIGHT = 2             # 1 người lưu ảnh = ngần này điểm (👍 = +1, 👎 = -1)
+HIDE_DISLIKES = 3           # đủ ngần này 👎 VÀ nhiều hơn 👍 -> ngừng gửi
+
+
 def _claim_random_image(query: dict, reserve: bool = False):
+    """
+    Bốc 1 ảnh khớp `query`: FAVORITE_PICK_RATIO số lượt thử nhóm được thích
+    trước, hết ảnh nhóm đó (hoặc các lượt còn lại) thì bốc ngẫu nhiên trong
+    toàn bộ — để ảnh mới vẫn có cơ hội được xem và nhận phiếu.
+    """
+    if random.random() < FAVORITE_PICK_RATIO:
+        doc = _claim_matching({**query, "score": {"$gte": FAVORITE_MIN_SCORE}}, reserve)
+        if doc:
+            return doc
+    return _claim_matching(query, reserve)
+
+
+def _claim_matching(query: dict, reserve: bool = False):
     """
     Bốc NGẪU NHIÊN 1 ảnh khớp `query` và "chiếm" nó một cách NGUYÊN TỬ.
 
@@ -327,7 +349,9 @@ def get_all_category_stats() -> dict:
         {"$group": {
             "_id": "$category",
             "total": {"$sum": 1},
-            "available": {"$sum": {"$cond": [never_or_expired, 1, 0]}},
+            "available": {"$sum": {"$cond": [
+                {"$and": [never_or_expired, {"$ne": ["$hidden", True]}]}, 1, 0,
+            ]}},
             "avg_sent_count": {"$avg": "$sent_count"},
             "max_sent_count": {"$max": "$sent_count"},
             "oldest_created_at": {"$min": "$created_at"},
@@ -650,13 +674,51 @@ def append_random_item_to_session(message_id: str, item: dict) -> bool:
 # Dọn dẹp kho ảnh
 # ============================================================
 
+def _update_feedback(url: str, changes: dict):
+    """Sửa danh sách likes/dislikes/savers của 1 ảnh rồi tính lại score + hidden,
+    tất cả trong 1 lệnh nguyên tử (update pipeline). Trả về document sau khi sửa,
+    hoặc None nếu ảnh không còn trong kho."""
+    lists = {name: {"$ifNull": [f"${name}", []]} for name in ("likes", "dislikes", "savers")}
+    for name, (operator, user_id) in changes.items():
+        lists[name] = {operator: [lists[name], [user_id]]}
+    likes, dislikes, savers = ({"$size": f"${n}"} for n in ("likes", "dislikes", "savers"))
+    return get_db()[COLLECTION_NAME].find_one_and_update(
+        {"image_url": url},
+        [
+            {"$set": lists},
+            {"$set": {
+                "score": {"$subtract": [{"$add": [likes, {"$multiply": [SAVE_WEIGHT, savers]}]}, dislikes]},
+                "hidden": {"$and": [{"$gte": [dislikes, HIDE_DISLIKES]}, {"$gt": [dislikes, likes]}]},
+            }},
+        ],
+        return_document=ReturnDocument.AFTER,
+    )
+
+
+@_timed
+def vote_image(url: str, user_id: int, up: bool):
+    """Mỗi người 1 phiếu/ảnh, bấm nút kia là đổi phiếu. Trả về (số 👍, số 👎),
+    hoặc None nếu ảnh không còn trong kho."""
+    add, remove = ("likes", "dislikes") if up else ("dislikes", "likes")
+    doc = _update_feedback(url, {add: ("$setUnion", user_id), remove: ("$setDifference", user_id)})
+    return (len(doc["likes"]), len(doc["dislikes"])) if doc else None
+
+
+@_timed
+def add_image_saver(url: str, user_id: int) -> None:
+    """Ghi nhận 1 người đã lưu ảnh (mỗi người chỉ tính 1 lần)."""
+    _update_feedback(url, {"savers": ("$setUnion", user_id)})
+
+
 @_timed
 def delete_overused_images(category: str, min_sent_count: int) -> int:
-    """Xoá ảnh đã bị gửi >= min_sent_count lần trong category. Trả về số đã xoá."""
+    """Xoá ảnh đã bị gửi >= min_sent_count lần trong category, TRỪ ảnh được thích
+    (ảnh được ưu tiên nên gửi nhiều, không phải vì cũ). Trả về số đã xoá."""
     db = get_db()
     result = db[COLLECTION_NAME].delete_many({
         "category": category,
         "sent_count": {"$gte": min_sent_count},
+        "score": {"$not": {"$gte": FAVORITE_MIN_SCORE}},
     })
     return result.deleted_count
 

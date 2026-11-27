@@ -29,6 +29,7 @@ from viewer import (
     _do_epaginator_save,
     _do_report_image,
     _do_showcase_start,
+    _do_vote,
     _paginator_navigate,
 )
 
@@ -197,6 +198,10 @@ _COMPONENT_DISPATCH_TABLE = {
     "epaginator:prev": lambda i: _paginator_navigate(i, -1, EPHEMERAL_PAGINATOR_VIEW),
     "epaginator:next": lambda i: _paginator_navigate(i, +1, EPHEMERAL_PAGINATOR_VIEW),
     "epaginator:save": lambda i: _do_epaginator_save(i),
+    "paginator:like": lambda i: _do_vote(i, True),
+    "paginator:dislike": lambda i: _do_vote(i, False),
+    "epaginator:like": lambda i: _do_vote(i, True),
+    "epaginator:dislike": lambda i: _do_vote(i, False),
     "showcase:start": lambda i: _do_showcase_start(i),
 }
 
