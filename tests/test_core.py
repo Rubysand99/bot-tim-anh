@@ -64,7 +64,8 @@ class StructureTests(unittest.TestCase):
     def test_dispatch_table_has_all_buttons(self):
         for cid in ("paginator:prev", "paginator:next", "paginator:report", "epaginator:prev",
                     "epaginator:next", "epaginator:save", "epaginator:report", "showcase:start",
-                    "paginator:like", "paginator:dislike", "epaginator:like", "epaginator:dislike"):
+                    "paginator:like", "paginator:dislike", "epaginator:like", "epaginator:dislike",
+                    "album:like", "album:dislike", "album:save", "album:report"):
             self.assertIn(cid, entry._COMPONENT_DISPATCH_TABLE)
 
 
@@ -604,6 +605,22 @@ class AlbumTests(unittest.TestCase):
         self.assertIn("Hết ảnh".lower(), self._build("meo", 3, [])[1].lower())
         self.assertIn("NSFW", self._build("x", 3, ["a"])[1])
         self.assertIn("không hợp lệ", self._build("zzz", 3, ["a"])[1])
+
+    def test_each_image_gets_own_message_and_session(self):
+        import cmd_images
+        sent, saved = [], []
+
+        async def send(embed=None, view=None):
+            sent.append(view)
+            return SimpleNamespace(id=len(sent))
+
+        fake_db = SimpleNamespace(save_paginator_session=lambda *a: saved.append(a))
+        with patch.object(cmd_images, "db", fake_db), \
+                patch.object(cmd_images, "bot", SimpleNamespace(loop=FakeLoop())), \
+                patch.object(cmd_images, "_build_image_embed", lambda *a: MagicMock()):
+            run(cmd_images._send_album(send, [("meo", "Mèo", "a"), ("cho", "Chó", "b")], 7))
+        self.assertEqual(sent, [cmd_images.ALBUM_VIEW] * 2)
+        self.assertEqual([(s[0], s[1], s[4]) for s in saved], [("1", "meo", ["a"]), ("2", "cho", ["b"])])
 
     def test_prefix_args(self):
         import cmd_images

@@ -143,7 +143,7 @@ DISCORD_TOKEN="..." MONGO_URI="mongodb+srv://..." python bot.py
 | `!img <chủ_đề>` | Prefix | Vd: `!img meo`. Gõ sai/bỏ trống sẽ liệt kê chủ đề hợp lệ |
 | `/random` | Slash | Lấy 1 ảnh ngẫu nhiên TRÊN TOÀN BỘ KHO (mọi chủ đề), không thiên vị chủ đề ít ảnh |
 | `!random` | Prefix | Tương tự `/random` |
-| `/album [chủ_đề] [số]` | Slash | Gửi nhiều ảnh trong 1 tin (1–10, mặc định 5), bỏ trống chủ đề = trộn ngẫu nhiên. Không có nút bấm |
+| `/album [chủ_đề] [số]` | Slash | Gửi 1–10 ảnh liền nhau (mặc định 5), bỏ trống chủ đề = trộn ngẫu nhiên. Mỗi ảnh 1 tin có nút 👍 / 👎, Lưu ảnh (ai cũng lưu được), Báo lỗi (người gọi lệnh hoặc admin) |
 | `!album [chủ_đề] [số]` | Prefix | Tương tự, vd: `!album meo 10` |
 | `/stats` | Slash | Thống kê chi tiết: tổng/khả dụng/TB số lần gửi/ảnh mới nhất mỗi chủ đề + lần crawl gần nhất |
 | `!stats` | Prefix | Tương tự `/stats` |

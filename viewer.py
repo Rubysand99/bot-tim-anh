@@ -594,7 +594,13 @@ async def _report_image_locked(interaction: discord.Interaction, message_id: str
     remaining = [e for e in entries if (e["url"] if is_random else e) != url]
 
     # 3) Chuyển sang ảnh khác: ưu tiên ảnh còn trong phiên, hết thì bốc ảnh mới.
-    view = EPHEMERAL_PAGINATOR_VIEW if str(interaction.data.get("custom_id", "")).startswith("epaginator") else PAGINATOR_VIEW
+    custom_id = str(interaction.data.get("custom_id", ""))
+    if custom_id.startswith("album:"):
+        view = ALBUM_VIEW
+    elif custom_id.startswith("epaginator"):
+        view = EPHEMERAL_PAGINATOR_VIEW
+    else:
+        view = PAGINATOR_VIEW
     shown = False
     if remaining:
         new_index = min(index, len(remaining) - 1)
@@ -706,10 +712,15 @@ async def _do_epaginator_save(interaction: discord.Interaction):
     if not session:
         await interaction.followup.send("⚠️ Không tìm thấy dữ liệu ảnh này nữa.", ephemeral=True)
         return
-    if interaction.user.id != session["author_id"]:
+    # Ảnh album hiện công khai nên ai cũng lưu được về DM của chính mình.
+    is_album = str((getattr(interaction, "data", None) or {}).get("custom_id", "")).startswith("album:")
+    if not is_album and interaction.user.id != session["author_id"]:
         await interaction.followup.send("⚠️ Bạn không thể lưu ảnh của người khác.", ephemeral=True)
         return
 
+    if not 0 <= session["index"] < len(session["images"]):  # ảnh vừa bị báo lỗi, chưa có ảnh thay
+        await interaction.followup.send("⚠️ Ảnh này đã bị gỡ, không lưu được.", ephemeral=True)
+        return
     url = session["images"][session["index"]]
     label = session["label"]
 
@@ -756,6 +767,33 @@ async def _do_epaginator_save(interaction: discord.Interaction):
 
 
 EPHEMERAL_PAGINATOR_VIEW = EphemeralImagePaginator()
+
+
+class AlbumImageView(discord.ui.View):
+    """Nút dưới MỖI ảnh của /album (Discord chỉ gắn nút theo tin nhắn nên mỗi ảnh
+    là 1 tin). Không có Trước/Sau."""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="👍", style=discord.ButtonStyle.secondary, custom_id="album:like")
+    async def like_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _do_vote(interaction, True)
+
+    @discord.ui.button(label="👎", style=discord.ButtonStyle.secondary, custom_id="album:dislike")
+    async def dislike_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _do_vote(interaction, False)
+
+    @discord.ui.button(label="💾 Lưu ảnh", style=discord.ButtonStyle.success, custom_id="album:save")
+    async def save_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _do_epaginator_save(interaction)
+
+    @discord.ui.button(label="🚫 Báo lỗi", style=discord.ButtonStyle.danger, custom_id="album:report")
+    async def report_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _do_report_image(interaction)
+
+
+ALBUM_VIEW = AlbumImageView()
 
 
 class ShowcaseStartView(discord.ui.View):

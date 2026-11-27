@@ -22,6 +22,7 @@ from core import (
     logger,
 )
 from viewer import (
+    ALBUM_VIEW,
     EPHEMERAL_PAGINATOR_VIEW,
     PAGINATOR_VIEW,
     SHOWCASE_VIEW,
@@ -202,6 +203,10 @@ _COMPONENT_DISPATCH_TABLE = {
     "paginator:dislike": lambda i: _do_vote(i, False),
     "epaginator:like": lambda i: _do_vote(i, True),
     "epaginator:dislike": lambda i: _do_vote(i, False),
+    "album:like": lambda i: _do_vote(i, True),
+    "album:dislike": lambda i: _do_vote(i, False),
+    "album:save": lambda i: _do_epaginator_save(i),
+    "album:report": lambda i: _do_report_image(i),
     "showcase:start": lambda i: _do_showcase_start(i),
 }
 
@@ -281,6 +286,7 @@ async def on_ready():
         bot.add_view(PAGINATOR_VIEW)
         bot.add_view(EPHEMERAL_PAGINATOR_VIEW)
         bot.add_view(SHOWCASE_VIEW)
+        bot.add_view(ALBUM_VIEW)
         _persistent_view_ready = True
         logger.info("Đã đăng ký các persistent view (nút ảnh + showcase) — hoạt động cả sau khi bot restart.")
     if not heartbeat_ping.is_running():

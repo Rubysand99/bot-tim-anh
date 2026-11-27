@@ -15,9 +15,11 @@ from core import (
     check_access,
     check_cooldown,
     get_all_categories_async,
+    logger,
     mark_used,
 )
 from viewer import (
+    ALBUM_VIEW,
     PAGINATOR_VIEW,
     _build_image_embed,
     _fetch_next_image_url,
@@ -193,16 +195,16 @@ async def random_prefix(ctx):
 
 
 # ============================================================
-# Lệnh /album và !album — gửi NHIỀU ảnh trong 1 tin nhắn, không cần bấm nút.
+# Lệnh /album và !album — gửi NHIỀU ảnh liền nhau, mỗi ảnh 1 tin kèm nút.
 # ============================================================
 
-ALBUM_MAX_IMAGES = 10      # Discord giới hạn 10 embed / tin nhắn
+ALBUM_MAX_IMAGES = 10      # mỗi ảnh là 1 tin nhắn — nhiều hơn dễ ngập kênh
 ALBUM_DEFAULT_IMAGES = 5
 
 
 async def _build_album(chu_de, count: int, channel):
     """chu_de=None -> trộn mọi chủ đề được phép ở kênh này.
-    Trả về (embeds, error_text); error_text != None nếu không có gì để gửi."""
+    Trả về ([(category_key, label, url)], error_text); error_text != None nếu không có gì để gửi."""
     all_cats = await get_all_categories_async()
     nsfw_ok = _channel_allows_nsfw(channel)
     if chu_de:
@@ -214,31 +216,38 @@ async def _build_album(chu_de, count: int, channel):
     allowed_keys = [k for k, v in all_cats.items() if nsfw_ok or not v.get("nsfw")]
 
     count = max(1, min(count, ALBUM_MAX_IMAGES))
-    picked = []  # [(label, url)]
+    picked = []  # [(category_key, label, url)]
     urls = []
     while len(picked) < count:
         if chu_de:
             url = await _fetch_next_image_url(chu_de, urls)
-            label = all_cats[chu_de]["label"]
+            result = (chu_de, all_cats[chu_de]["label"], url) if url else None
         else:
             result = await _pick_random_image(all_cats, allowed_keys, urls)
-            _, label, url = result if result else (None, None, None)
-        if not url or url in urls:
+        if not result or result[2] in urls:
             break
-        picked.append((label, url))
-        urls.append(url)
+        picked.append(result)
+        urls.append(result[2])
 
     if not picked:
         eta = await _next_crawl_eta_text()
         return None, f"❌ Hiện hết ảnh khả dụng. Lần crawl kế tiếp {eta}."
+    return picked, None
 
-    embeds = []
-    for number, (label, url) in enumerate(picked, 1):
-        embed = discord.Embed(color=discord.Color.red())
-        embed.set_image(url=url)
-        embed.set_footer(text=f"{number}/{len(picked)} · {label}")
-        embeds.append(embed)
-    return embeds, None
+
+async def _send_album(send_func, items: list, author_id: int) -> None:
+    """Gửi lần lượt từng ảnh + lưu phiên 1 ảnh theo message.id để nút Lưu/Báo lỗi
+    biết đang là ảnh nào (kể cả sau khi bot restart)."""
+    for number, (category_key, label, url) in enumerate(items, 1):
+        embed = _build_image_embed(label, url)
+        embed.set_footer(text=f"Ảnh {number}/{len(items)}")
+        message = await send_func(embed=embed, view=ALBUM_VIEW)
+        try:
+            await bot.loop.run_in_executor(
+                None, db.save_paginator_session, str(message.id), category_key, label, "", [url], 0, author_id
+            )
+        except Exception as e:  # 1 phiên lưu lỗi không được chặn các ảnh còn lại
+            logger.warning(f"[album] Không lưu được phiên cho tin {message.id}: {e}")
 
 
 @bot.tree.command(name="album", description="Gửi nhiều ảnh cùng lúc (tối đa 10)")
@@ -248,11 +257,15 @@ async def album_slash(interaction: discord.Interaction, chu_de: str = None,
                       so_luong: app_commands.Range[int, 1, 10] = ALBUM_DEFAULT_IMAGES):
     if not await _gate_image_command(interaction):
         return
-    embeds, error = await _build_album(chu_de, so_luong, interaction.channel)
+    items, error = await _build_album(chu_de, so_luong, interaction.channel)
     if error:
         await interaction.followup.send(error)
         return
-    await interaction.followup.send(embeds=embeds)
+
+    async def send_func(embed, view):
+        return await interaction.followup.send(embed=embed, view=view, wait=True)
+
+    await _send_album(send_func, items, interaction.user.id)
 
 
 def _parse_album_args(args) -> tuple:
@@ -281,8 +294,12 @@ async def album_prefix(ctx, *args: str):
 
     await ctx.typing()
     chu_de, count = _parse_album_args(args)
-    embeds, error = await _build_album(chu_de, count, ctx.channel)
+    items, error = await _build_album(chu_de, count, ctx.channel)
     if error:
         await ctx.send(error)
         return
-    await ctx.send(embeds=embeds)
+
+    async def send_func(embed, view):
+        return await ctx.send(embed=embed, view=view)
+
+    await _send_album(send_func, items, ctx.author.id)
