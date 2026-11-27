@@ -40,6 +40,7 @@ from db import (
     set_category_bookmark,
     update_failure_streak,
     is_valid_image_url,
+    get_blocked_urls,
 )
 from pinterest_crawler import search_pinterest_images_with_retry
 
@@ -133,12 +134,22 @@ def _crawl_one_keyword(slug: str, keyword: str, collection):
     finally:
         _mark_request_done()
 
+    try:
+        blocked = get_blocked_urls(image_urls)
+    except Exception as err:
+        # Không đọc được danh sách chặn thì thà bỏ lượt này còn hơn đưa ảnh đã
+        # chặn quay lại kho (bookmark chưa lưu nên lần sau lấy lại trang này).
+        logger.warning(f"Không đọc được danh sách ảnh bị chặn ('{slug}'): {err}")
+        return 0, 0, True
+
     set_category_bookmark(bookmark_key, next_bookmark)
 
     inserted = 0
     skipped = 0
     invalid = 0
     for url in image_urls:
+        if url in blocked:
+            continue
         if not is_valid_image_url(url):
             invalid += 1
             logger.warning(f"Bỏ qua URL không hợp lệ khi crawl '{slug}' (dài {len(url) if url else 0} ký tự): {str(url)[:100]}...")

@@ -13,7 +13,9 @@ LƯU Ý QUAN TRỌNG:
 """
 
 import json
+import logging
 import random
+import re
 import time
 from urllib.parse import quote
 
@@ -34,6 +36,40 @@ USER_AGENTS = [
 
 # Thứ tự ưu tiên độ phân giải ảnh, cao xuống thấp
 RESOLUTION_PRIORITY = ("orig", "736x", "564x", "474x", "236x")
+
+
+logger = logging.getLogger("crawl_job.pinterest")
+
+# --- Lọc ảnh rác ngay lúc crawl ---
+MIN_IMAGE_SIDE = 400        # cạnh ngắn hơn mức này coi là ảnh nhỏ/mờ
+MIN_ASPECT_RATIO = 0.4      # cao/rộng nhỏ hơn mức này = quá bẹt (banner)
+MAX_ASPECT_RATIO = 2.5      # lớn hơn mức này = quá dài (ảnh ghép, infographic)
+
+# Cố ý KHÔNG chặn chữ "ai" đứng một mình: tiếng Việt "ai" là từ rất phổ biến.
+JUNK_TEXT_PATTERN = re.compile(
+    r"(?<!\w)(ai[\s_-]?generated|ai[\s_-]?art(work)?|generated (by|with) ai|midjourney|"
+    r"stable[\s_-]?diffusion|dall[\s_·-]?e|niji[\s_-]?journey)(?!\w)|#ai(?!\w)",
+    re.IGNORECASE,
+)
+TEXT_FIELDS = ("title", "grid_title", "description", "auto_alt_text")
+
+
+def _reject_reason(pin: dict, image: dict):
+    """Trả về lý do loại ảnh ("quảng cáo" / "từ khoá" / "kích thước"), hoặc None
+    nếu giữ. Pin thiếu thông tin nào thì bỏ qua tiêu chí đó (không loại oan —
+    đây là API không chính thức, field có thể vắng mặt hoặc đổi tên)."""
+    if pin.get("is_promoted") or pin.get("promoter"):
+        return "quảng cáo"
+    text = " ".join(str(pin.get(f) or "") for f in TEXT_FIELDS)
+    if JUNK_TEXT_PATTERN.search(text):
+        return "từ khoá"
+    width, height = image.get("width"), image.get("height")
+    if width and height:
+        if min(width, height) < MIN_IMAGE_SIDE:
+            return "kích thước"
+        if not MIN_ASPECT_RATIO <= height / width <= MAX_ASPECT_RATIO:
+            return "kích thước"
+    return None
 
 
 def _build_headers(query: str) -> dict:
@@ -127,6 +163,7 @@ def search_pinterest_images(query: str, limit: int = 20, timeout: int = 10, book
         return [], next_bookmark
 
     image_urls = []
+    rejected = {}
     for pin in results:
         images = pin.get("images")
         if not images:
@@ -134,10 +171,18 @@ def search_pinterest_images(query: str, limit: int = 20, timeout: int = 10, book
         for key in RESOLUTION_PRIORITY:
             candidate = images.get(key)
             if candidate and candidate.get("url"):
-                image_urls.append(candidate["url"])
+                reason = _reject_reason(pin, candidate)
+                if reason:
+                    rejected[reason] = rejected.get(reason, 0) + 1
+                else:
+                    image_urls.append(candidate["url"])
                 break
         if len(image_urls) >= limit:
             break
+
+    if rejected:
+        detail = ", ".join(f"{k}: {v}" for k, v in rejected.items())
+        logger.info(f"Lọc bỏ ảnh rác cho '{query}' ({detail}), giữ {len(image_urls)} ảnh.")
 
     return image_urls, next_bookmark
 
@@ -157,11 +202,14 @@ def search_pinterest_images_with_retry(query: str, limit: int = 20, retries: int
     Trả về: (list[str] URL ảnh, next_bookmark hoặc None).
     """
     last_error = None
+    last_bookmark = None
     for attempt in range(retries):
         try:
             images, next_bookmark = search_pinterest_images(query, limit=limit, timeout=7, bookmark=bookmark)
             if images:
                 return images, next_bookmark
+            # Trang rỗng (vd bị lọc hết): vẫn giữ bookmark để lần sau qua trang kế.
+            last_bookmark = next_bookmark
             last_error = None
         except Exception as err:  # noqa: BLE001 - muốn bắt mọi lỗi để retry
             last_error = err
@@ -171,4 +219,4 @@ def search_pinterest_images_with_retry(query: str, limit: int = 20, retries: int
 
     if last_error:
         raise last_error
-    return [], None
+    return [], last_bookmark

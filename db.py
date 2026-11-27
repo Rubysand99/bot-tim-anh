@@ -43,6 +43,7 @@ META_COLLECTION = "meta"
 PAGINATOR_SESSIONS_COLLECTION = "paginator_sessions"
 SHOWCASE_BOARDS_COLLECTION = "showcase_boards"
 GUILD_CONFIGS_COLLECTION = "guild_configs"
+BLOCKED_IMAGES_COLLECTION = "blocked_images"  # _id = image_url, không bao giờ crawl lại
 
 # Phiên xem ảnh (paginator_sessions) tự xoá sau chừng này ngày KỂ TỪ LẦN TƯƠNG
 # TÁC CUỐI (updated_at, được làm mới mỗi lần bấm Trước/Sau) — trước đây không
@@ -673,6 +674,28 @@ def delete_images_by_url(urls: list) -> int:
     db = get_db()
     result = db[COLLECTION_NAME].delete_many({"image_url": {"$in": urls}})
     return result.deleted_count
+
+
+@_timed
+def block_images(urls: list, reason: str) -> int:
+    """Chặn VĨNH VIỄN rồi xoá khỏi kho — chỉ xoá thôi thì lần crawl sau lại lấy
+    về. Ghi vào danh sách chặn TRƯỚC khi xoá. Trả về số ảnh đã xoá khỏi kho."""
+    for url in urls:
+        get_db()[BLOCKED_IMAGES_COLLECTION].update_one(
+            {"_id": url},
+            {"$setOnInsert": {"reason": reason, "blocked_at": now_utc()}},
+            upsert=True,
+        )
+    return delete_images_by_url(urls)
+
+
+@_timed
+def get_blocked_urls(urls: list) -> set:
+    """Trả về các URL trong `urls` đang nằm trong danh sách chặn."""
+    if not urls:
+        return set()
+    docs = get_db()[BLOCKED_IMAGES_COLLECTION].find({"_id": {"$in": list(urls)}}, {"_id": 1})
+    return {d["_id"] for d in docs}
 
 
 # ============================================================

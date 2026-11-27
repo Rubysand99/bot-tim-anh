@@ -4,5 +4,5 @@ Số bản của bot — cập nhật mỗi khi thêm tính năng/sửa lỗi đ
 Chỉ cần sửa 2 biến bên dưới, không cần đụng vào bot.py.
 """
 
-__version__ = "1.13.1"
-__description__ = "Sửa lỗi phản hồi chậm, lệch thứ tự ảnh khi bấm nhanh, và phiên /random cũ."
+__version__ = "1.14.0"
+__description__ = "Lọc ảnh rác khi crawl (quảng cáo, từ khoá AI, kích thước) + chặn vĩnh viễn ảnh đã bị xoá."

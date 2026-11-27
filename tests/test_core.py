@@ -254,7 +254,7 @@ class ReportButtonTests(unittest.TestCase):
         )
         viewer.db = SimpleNamespace(
             get_paginator_session=lambda mid: session,
-            delete_images_by_url=lambda urls: calls["deleted"].extend(urls),
+            block_images=lambda urls, reason: calls["deleted"].extend(urls),
             report_image=lambda url, uid: reports,
             remove_url_from_session=lambda mid, url: calls["removed"].append(url),
             update_paginator_index=lambda mid, i: calls["index"].append(i),
@@ -294,6 +294,14 @@ class ReportButtonTests(unittest.TestCase):
         c = self._run(self._session(["a"], 0), broken=True)
         self.assertEqual(c["edits"], ["http://x/new.jpg"])
         self.assertIn(("append", "http://x/new.jpg", 0), c["index"])
+
+    def test_admin_deletes_on_first_report_even_in_others_session(self):
+        s = self._session(["a", "b"], 0)
+        s["author_id"] = 999
+        with patch.object(viewer, "is_admin", lambda uid: True):
+            c = self._run(s, broken=False)
+        self.assertEqual(c["deleted"], ["a"])
+        self.assertIn("chặn", c["followups"][0])
 
     def test_other_users_cannot_report(self):
         s = self._session(["a"], 0)
@@ -463,6 +471,47 @@ class RandomSessionTests(unittest.TestCase):
     def test_pick_random_ignores_deleted_category(self):
         viewer.db = SimpleNamespace(get_random_image=lambda *a: None)
         self.assertIsNone(run(viewer._pick_random_image({}, ["gone"], [])))
+
+
+class JunkFilterTests(unittest.TestCase):
+    OK = {"width": 736, "height": 1104}
+
+    def _reason(self, pin=None, image=None):
+        import pinterest_crawler
+        return pinterest_crawler._reject_reason(pin or {}, self.OK if image is None else image)
+
+    def test_ads_and_keywords(self):
+        self.assertEqual(self._reason({"is_promoted": True}), "quảng cáo")
+        for text in ("AI generated girl", "Made with Midjourney", "cat #AI", "ai-art", "Stable Diffusion"):
+            self.assertEqual(self._reason({"title": text}), "từ khoá", text)
+        for text in ("ai cũng thích mèo", "Thái Lan", "#aiko", "hair artist", "bonsai art"):
+            self.assertIsNone(self._reason({"description": text}), text)
+
+    def test_size_and_ratio(self):
+        self.assertIsNone(self._reason())
+        self.assertIsNone(self._reason(image={}))
+        for w, h in ((300, 900), (2000, 500), (500, 2000)):
+            self.assertEqual(self._reason(image={"width": w, "height": h}), "kích thước", (w, h))
+
+    def test_fully_filtered_page_keeps_bookmark(self):
+        import pinterest_crawler as pc
+        with patch.object(pc, "search_pinterest_images", lambda *a, **k: ([], "next")), \
+                patch.object(pc.time, "sleep", lambda s: None):
+            self.assertEqual(pc.search_pinterest_images_with_retry("q"), ([], "next"))
+
+
+class BlockedImageTests(unittest.TestCase):
+    def test_crawl_skips_blocked_urls(self):
+        inserted = []
+        coll = SimpleNamespace(insert_one=lambda d: inserted.append(d["image_url"]))
+        with patch.object(crawl_job, "get_category_bookmark", lambda k: None), \
+                patch.object(crawl_job, "set_category_bookmark", lambda k, b: None), \
+                patch.object(crawl_job, "_polite_pause", lambda: None), \
+                patch.object(crawl_job, "get_blocked_urls", lambda urls: {"http://x/bad"}), \
+                patch.object(crawl_job, "search_pinterest_images_with_retry",
+                             lambda *a, **k: (["http://x/bad", "http://x/good"], None)):
+            self.assertEqual(crawl_job._crawl_one_keyword("meo", "cat", coll), (1, 0, False))
+        self.assertEqual(inserted, ["http://x/good"])
 
 
 if __name__ == "__main__":

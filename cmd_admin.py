@@ -49,7 +49,7 @@ def _cleanup_category(category_key: str) -> str:
             for result in executor.map(_check_broken, urls):
                 if result:
                     broken.append(result)
-    broken_removed = db.delete_images_by_url(broken)
+    broken_removed = db.block_images(broken, "link chết")
 
     remaining = db.count_images(category_key)
     return (

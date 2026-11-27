@@ -19,6 +19,7 @@ from core import (
     check_access,
     check_cooldown,
     get_all_categories_async,
+    is_admin,
     logger,
     mark_used,
 )
@@ -491,7 +492,7 @@ PAGINATOR_VIEW = PersistentImagePaginator()
 
 
 # Số người KHÁC NHAU cùng báo 1 ảnh lỗi thì ảnh bị xoá khỏi kho. Riêng ảnh mà
-# bot tự kiểm tra thấy chắc chắn đã chết (HTTP 404/410) thì xoá ngay từ lần báo
+# admin báo hoặc bot thấy chắc chắn đã chết (HTTP 404/410) thì xoá ngay từ lần báo
 # đầu — ngưỡng này chỉ để chống 1 người cố tình báo bừa ảnh còn dùng tốt.
 REPORT_DELETE_THRESHOLD = 3
 
@@ -514,7 +515,8 @@ async def _report_image_locked(interaction: discord.Interaction, message_id: str
     if not session:
         await interaction.followup.send("⚠️ Không tìm thấy dữ liệu phiên xem ảnh này nữa.", ephemeral=True)
         return
-    if interaction.user.id != session["author_id"]:
+    admin = is_admin(interaction.user.id)  # admin dọn được ảnh rác trong phiên của bất kỳ ai
+    if not admin and interaction.user.id != session["author_id"]:
         await interaction.followup.send("⚠️ Bạn không thể báo lỗi ảnh trong phiên của người khác.", ephemeral=True)
         return
 
@@ -536,18 +538,22 @@ async def _report_image_locked(interaction: discord.Interaction, message_id: str
         return
     url = entries[index]["url"] if is_random else entries[index]
 
-    # 1) Xoá khỏi kho nếu CHẮC CHẮN đã chết (404/410), nếu không thì chỉ ghi nhận
-    #    báo lỗi và xoá khi đủ REPORT_DELETE_THRESHOLD người khác nhau cùng báo.
-    deleted = False
+    # 1) Admin bấm, link CHẮC CHẮN đã chết (404/410), hoặc đủ
+    #    REPORT_DELETE_THRESHOLD người khác nhau cùng báo -> chặn vĩnh viễn + xoá.
+    #    Còn lại chỉ ghi nhận lượt báo.
     reports = 0
-    if await bot.loop.run_in_executor(None, _check_broken, url):
-        await bot.loop.run_in_executor(None, db.delete_images_by_url, [url])
-        deleted = True
+    reason = None
+    if admin:
+        reason = "admin"
+    elif await bot.loop.run_in_executor(None, _check_broken, url):
+        reason = "link chết"
     else:
         reports = await bot.loop.run_in_executor(None, db.report_image, url, interaction.user.id)
         if reports >= REPORT_DELETE_THRESHOLD:
-            await bot.loop.run_in_executor(None, db.delete_images_by_url, [url])
-            deleted = True
+            reason = "người dùng báo"
+    deleted = reason is not None
+    if deleted:
+        await bot.loop.run_in_executor(None, db.block_images, [url], reason)
 
     # 2) Gỡ khỏi phiên của người này (dù có xoá khỏi kho hay không, họ không
     #    muốn xem lại ảnh này nữa).
@@ -581,7 +587,7 @@ async def _report_image_locked(interaction: discord.Interaction, message_id: str
             await bot.loop.run_in_executor(None, db.append_image_and_set_index, message_id, new_url, 0)
             shown = True
 
-    note = "🚫 Đã xoá ảnh lỗi khỏi kho." if deleted else f"🚫 Đã ghi nhận ảnh lỗi ({reports}/{REPORT_DELETE_THRESHOLD} lượt báo trước khi xoá)."
+    note = "🚫 Đã xoá ảnh khỏi kho và chặn không crawl lại." if deleted else f"🚫 Đã ghi nhận ảnh lỗi ({reports}/{REPORT_DELETE_THRESHOLD} lượt báo trước khi xoá)."
     if not shown:
         note += " Hiện hết ảnh khả dụng để thay thế — ảnh cũ vẫn hiển thị trên tin nhắn này."
     await interaction.followup.send(note, ephemeral=True)

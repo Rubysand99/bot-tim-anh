@@ -100,6 +100,13 @@ mkdir -p $PREFIX/etc
 echo "nameserver 8.8.8.8" > $PREFIX/etc/resolv.conf
 ```
 
+## Lọc ảnh rác khi crawl
+
+`pinterest_crawler.py` loại: pin quảng cáo; pin có tiêu đề/mô tả chứa từ khoá ảnh
+AI (`JUNK_TEXT_PATTERN`, không chặn chữ "ai" đứng riêng); ảnh cạnh ngắn dưới 400px
+hoặc tỉ lệ cao/rộng ngoài 0.4–2.5. Pin thiếu field nào thì bỏ qua tiêu chí đó.
+Log crawl ghi số ảnh bị loại theo từng lý do. Ảnh đã có sẵn trong kho không bị lọc.
+
 ## Phân trang Pinterest (bookmark)
 
 `crawl_job.py` lưu lại `bookmark` (con trỏ phân trang, MongoDB collection
@@ -154,11 +161,11 @@ collection không phình mãi; nút trên tin nhắn cũ hơn mức đó sẽ b�
 thấy dữ liệu phiên" — dùng lại `/img` là được. Bảng showcase không bị ảnh
 hưởng.
 
-**Nút 🚫 Báo lỗi (v1.12.0):** người đang xem ảnh bấm khi ảnh không tải được.
-Ảnh bị gỡ khỏi phiên và chuyển sang ảnh khác. Nếu bot tự kiểm tra thấy link đã
-chết (HTTP 404/410) thì ảnh bị xoá khỏi kho ngay; nếu link còn sống thì chỉ ghi
-nhận lượt báo, và ảnh chỉ bị xoá khi có ít nhất **3 người khác nhau** cùng báo
-(`REPORT_DELETE_THRESHOLD`) — một người không thể tự xoá ảnh của kho. Tin nhắn
+**Nút 🚫 Báo lỗi:** gỡ ảnh khỏi phiên và chuyển sang ảnh khác. Ảnh bị **xoá và
+chặn vĩnh viễn** (collection `blocked_images`, không crawl lại) khi: admin bấm
+(1 lần, dùng được cả trong phiên của người khác), bot thấy link đã chết (HTTP
+404/410), hoặc đủ **3 người khác nhau** cùng báo (`REPORT_DELETE_THRESHOLD`).
+Chưa có lệnh bỏ chặn: muốn bỏ phải xoá document trong `blocked_images`. Tin nhắn
 cũ sẽ có nút này sau lần bấm Trước/Sau đầu tiên.
 
 **Ảnh tải trước (v1.12.0):** để nút "Sau" phản hồi nhanh, bot tải trước ảnh kế
