@@ -401,10 +401,13 @@ async def setup_slash(interaction: discord.Interaction):
         await interaction.response.send_message("⚠️ Lệnh này chỉ dùng được trong server, không dùng được ở DM.", ephemeral=True)
         return
 
+    if not await _timed_defer(interaction, ephemeral=True):
+        return
+
     all_cats = await get_all_categories_async()
     if not all_cats:
-        await interaction.response.send_message("❌ Chưa có chủ đề nào để thiết lập.", ephemeral=True)
+        await interaction.followup.send("❌ Chưa có chủ đề nào để thiết lập.", ephemeral=True)
         return
 
     view = CategoryPickerView(list(all_cats.items()), interaction.user.id)
-    await interaction.response.send_message(embed=view.build_embed(), view=view, ephemeral=True)
+    await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True)

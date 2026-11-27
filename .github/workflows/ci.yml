@@ -1,11 +1,10 @@
 name: CI
 
-# Kiểm tra nhanh mỗi lần push nhánh / mở PR: biên dịch + unit test + lint cơ bản.
+# Kiểm tra nhanh mỗi lần push (kể cả main) / mở PR: biên dịch + unit test + lint cơ bản.
 # KHÔNG đụng tới Pinterest hay MongoDB thật (test dùng module giả) nên an toàn
 # để chạy thường xuyên. Workflow crawl thật nằm ở main.yml (chỉ cron + thủ công).
 on:
   push:
-    branches-ignore: [ main ]
   pull_request:
 
 jobs:

@@ -249,7 +249,7 @@ class ReportButtonTests(unittest.TestCase):
 
         interaction = SimpleNamespace(
             message=SimpleNamespace(id=42), user=SimpleNamespace(id=7),
-            data={"custom_id": "paginator:report"},
+            data={"custom_id": "paginator:report"}, channel=None,
             edit_original_response=edit, followup=SimpleNamespace(send=followup),
         )
         viewer.db = SimpleNamespace(
@@ -261,7 +261,11 @@ class ReportButtonTests(unittest.TestCase):
             confirm_image_sent=lambda url: calls["confirmed"].append(url),
             append_image_and_set_index=lambda mid, url, i: calls["index"].append(("append", url, i)),
         )
+        async def no_cats():
+            return {}
+
         with patch.object(viewer, "_timed_defer", defer), \
+                patch.object(viewer, "get_all_categories_async", no_cats), \
                 patch.object(viewer, "_check_broken", lambda u: u if broken else None), \
                 patch.object(viewer, "_fetch_next_image_url", fetch_next), \
                 patch.object(viewer, "_build_image_embed", lambda label, url: url):
@@ -346,6 +350,119 @@ class CrawlJobTests(unittest.TestCase):
         self.assertIsNone(re.search(r"^\s*push:", wf, re.M))
         self.assertIn("schedule:", wf)
         self.assertIn("workflow_dispatch:", wf)
+
+
+class FakeInteraction:
+    def __init__(self):
+        self.log = []
+        self.user = SimpleNamespace(id=7, roles=[])
+        self.guild_id, self.channel_id = 10, 1
+
+        async def send_message(msg, ephemeral=False):
+            self.log.append(("response", msg, ephemeral))
+
+        async def followup(msg, ephemeral=False):
+            self.log.append(("followup", msg))
+
+        self.response = SimpleNamespace(send_message=send_message)
+        self.followup = SimpleNamespace(send=followup)
+
+
+class GateTests(unittest.TestCase):
+    def _run(self, delay, error):
+        it = FakeInteraction()
+
+        async def access(*a):
+            await asyncio.sleep(delay)
+            return error
+
+        async def defer(interaction, ephemeral=False):
+            it.log.append(("defer",))
+            return True
+
+        core._last_used_at.clear()
+        with patch.object(viewer, "check_access", access), patch.object(viewer, "_timed_defer", defer), \
+                patch.object(viewer, "ACCESS_CHECK_BUDGET_SECONDS", 0.05):
+            return run(viewer._gate_image_command(it)), it.log
+
+    def test_fast_rejection_stays_private(self):
+        ok, log = self._run(0, "no")
+        self.assertFalse(ok)
+        self.assertEqual(log, [("response", "no", True)])
+
+    def test_slow_check_defers_first(self):
+        ok, log = self._run(0.2, "")
+        self.assertTrue(ok)
+        self.assertEqual(log, [("defer",)])
+        ok, log = self._run(0.2, "no")
+        self.assertFalse(ok)
+        self.assertEqual(log, [("defer",), ("followup", "no")])
+
+    def test_fast_success_defers_once(self):
+        self.assertEqual(self._run(0, ""), (True, [("defer",)]))
+
+
+class SessionOrderTests(unittest.TestCase):
+    def test_new_image_is_inserted_at_viewed_position(self):
+        calls = []
+        coll = SimpleNamespace(update_one=lambda f, u: calls.append(u))
+        with patch.object(db, "get_db", lambda: {db.PAGINATOR_SESSIONS_COLLECTION: coll}):
+            db.append_image_and_set_index("m", "u", 2)
+            db.append_random_item_and_set_index("m", {"url": "u"}, 3)
+        self.assertEqual(calls[0]["$push"]["images"], {"$each": ["u"], "$position": 2})
+        self.assertEqual(calls[1]["$push"]["items"], {"$each": [{"url": "u"}], "$position": 3})
+
+    def test_clicks_on_same_message_are_serialized(self):
+        order = []
+
+        async def work(name):
+            async with viewer._session_lock("m"):
+                order.append(name + " vào")
+                await asyncio.sleep(0.01)
+                order.append(name + " ra")
+
+        async def main():
+            await asyncio.gather(work("a"), work("b"))
+        run(main())
+        self.assertEqual(order, ["a vào", "a ra", "b vào", "b ra"])
+
+
+class RandomSessionTests(unittest.TestCase):
+    def _refresh(self, cats, index):
+        removed, indexes = [], []
+        viewer.db = SimpleNamespace(
+            remove_url_from_session=lambda m, u: removed.append(u),
+            update_paginator_index=lambda m, i: indexes.append(i),
+        )
+        session = {
+            "items": [{"url": k + ".jpg", "category_key": k, "label": k} for k in ("a", "gone", "x", "b")],
+            "index": index, "allowed_keys": ["a", "gone", "x", "b"],
+        }
+
+        async def get_cats():
+            return cats
+
+        channel = SimpleNamespace(is_nsfw=lambda: False)
+        with patch.object(viewer, "get_all_categories_async", get_cats):
+            return run(viewer._refresh_random_session(channel, session, "m")), removed
+
+    CATS = {"a": {"nsfw": False}, "x": {"nsfw": True}, "b": {"nsfw": False}}
+
+    def test_deleted_and_nsfw_categories_are_dropped(self):
+        s, removed = self._refresh(self.CATS, 2)
+        self.assertEqual(s["allowed_keys"], ["a", "b"])
+        self.assertEqual(removed, ["gone.jpg", "x.jpg"])
+        self.assertEqual((s["index"], s["current_removed"]), (0, True))
+        s, _ = self._refresh(self.CATS, 3)
+        self.assertEqual((s["index"], s["current_removed"]), (1, False))
+
+    def test_db_failure_does_not_wipe_session(self):
+        s, removed = self._refresh({}, 1)
+        self.assertEqual((len(s["items"]), removed), (4, []))
+
+    def test_pick_random_ignores_deleted_category(self):
+        viewer.db = SimpleNamespace(get_random_image=lambda *a: None)
+        self.assertIsNone(run(viewer._pick_random_image({}, ["gone"], [])))
 
 
 if __name__ == "__main__":

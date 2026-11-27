@@ -120,7 +120,7 @@ python -m unittest discover -s tests -v
 
 Test dùng module giả thay cho Discord/MongoDB nên không cần token hay mạng.
 GitHub Actions (`.github/workflows/ci.yml`) tự chạy chúng cùng bước biên dịch
-và lint cơ bản mỗi khi push nhánh khác `main` hoặc mở PR.
+và lint cơ bản mỗi khi push (kể cả `main`) hoặc mở PR.
 
 ## Chạy bot local
 
@@ -283,6 +283,10 @@ hoặc sửa trực tiếp `categories.py`). Category NSFW:
 
 Tất cả category có sẵn trong `categories.py` hiện đang để `nsfw: False` mặc
 định — tự sửa lại `True` cho category nào bạn thấy cần giới hạn kênh.
+
+Phiên xem ảnh đã gửi từ trước cũng được kiểm tra lại khi bấm nút (từ
+v1.13.1): chủ đề vừa bị gắn NSFW thì không xem tiếp được ở kênh thường, còn
+phiên `/random` tự bỏ qua ảnh của chủ đề đã xoá hoặc không còn được phép.
 
 ## Khi 1 category hết ảnh khả dụng
 

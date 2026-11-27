@@ -141,48 +141,51 @@ async def config_slash(interaction: discord.Interaction, action: app_commands.Ch
         await interaction.response.send_message("⚠️ Lệnh này chỉ dùng được trong server, không dùng được ở DM.", ephemeral=True)
         return
 
+    if not await _timed_defer(interaction, ephemeral=True):
+        return
+
     guild_id = interaction.guild_id
     act = action.value
 
     if act == "view":
         cfg = await bot.loop.run_in_executor(None, db.get_guild_config, guild_id)
-        await interaction.response.send_message(_format_guild_config(cfg), ephemeral=True)
+        await interaction.followup.send(_format_guild_config(cfg), ephemeral=True)
         return
 
     if act in ("add_channel", "remove_channel"):
         if not kenh:
-            await interaction.response.send_message("⚠️ Cần chọn kênh.", ephemeral=True)
+            await interaction.followup.send("⚠️ Cần chọn kênh.", ephemeral=True)
             return
         fn = db.add_guild_allowed_channel if act == "add_channel" else db.remove_guild_allowed_channel
         await bot.loop.run_in_executor(None, fn, guild_id, kenh.id)
         _invalidate_guild_config_cache(guild_id)
         verb = "Đã thêm" if act == "add_channel" else "Đã xoá"
         prep = "vào" if act == "add_channel" else "khỏi"
-        await interaction.response.send_message(f"✅ {verb} {kenh.mention} {prep} danh sách kênh cho phép.", ephemeral=True)
+        await interaction.followup.send(f"✅ {verb} {kenh.mention} {prep} danh sách kênh cho phép.", ephemeral=True)
         return
 
     if act == "clear_channels":
         await bot.loop.run_in_executor(None, db.clear_guild_allowed_channels, guild_id)
         _invalidate_guild_config_cache(guild_id)
-        await interaction.response.send_message("✅ Đã xoá hết giới hạn kênh (dùng được ở mọi kênh).", ephemeral=True)
+        await interaction.followup.send("✅ Đã xoá hết giới hạn kênh (dùng được ở mọi kênh).", ephemeral=True)
         return
 
     if act in ("add_role", "remove_role"):
         if not role:
-            await interaction.response.send_message("⚠️ Cần chọn role.", ephemeral=True)
+            await interaction.followup.send("⚠️ Cần chọn role.", ephemeral=True)
             return
         fn = db.add_guild_allowed_role if act == "add_role" else db.remove_guild_allowed_role
         await bot.loop.run_in_executor(None, fn, guild_id, role.id)
         _invalidate_guild_config_cache(guild_id)
         verb = "Đã thêm" if act == "add_role" else "Đã xoá"
         prep = "vào" if act == "add_role" else "khỏi"
-        await interaction.response.send_message(f"✅ {verb} role {role.mention} {prep} danh sách cho phép.", ephemeral=True)
+        await interaction.followup.send(f"✅ {verb} role {role.mention} {prep} danh sách cho phép.", ephemeral=True)
         return
 
     if act == "clear_roles":
         await bot.loop.run_in_executor(None, db.clear_guild_allowed_roles, guild_id)
         _invalidate_guild_config_cache(guild_id)
-        await interaction.response.send_message("✅ Đã xoá hết giới hạn role (ai cũng dùng được).", ephemeral=True)
+        await interaction.followup.send("✅ Đã xoá hết giới hạn role (ai cũng dùng được).", ephemeral=True)
         return
 
 

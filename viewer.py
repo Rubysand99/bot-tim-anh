@@ -8,9 +8,11 @@ from datetime import datetime, timezone, timedelta
 import db
 import discord
 from categories import CATEGORIES, _LEGACY_STATIC_CATEGORIES, get_keywords, keywords_display
+import asyncio
 import random
 import requests
 import time
+import weakref
 from core import (
     _channel_allows_nsfw,
     bot,
@@ -75,6 +77,110 @@ async def _timed_defer(interaction: discord.Interaction, ephemeral: bool = False
     else:
         logger.info(f"[defer] OK: {elapsed*1000:.0f}ms")
     return True
+
+
+# Chờ kiểm tra quyền tối đa chừng này trước khi buộc phải defer() — Discord chỉ
+# cho 3 giây để phản hồi lần đầu, mà check_access có thể phải đọc MongoDB.
+ACCESS_CHECK_BUDGET_SECONDS = 1.0
+
+
+async def _gate_image_command(interaction: discord.Interaction) -> bool:
+    """
+    Cổng chung cho /img và /random: cooldown + quyền + defer().
+
+    Bình thường check_access xong ngay (cache) -> từ chối bằng tin riêng tư. Nếu
+    Mongo chậm quá ACCESS_CHECK_BUDGET_SECONDS thì defer() trước rồi mới chờ tiếp
+    (khi đó tin từ chối, nếu có, sẽ hiển thị công khai vì defer() đã công khai).
+
+    Trả về True nếu được chạy tiếp (đã defer, đã tính cooldown).
+    """
+    wait = check_cooldown(interaction.user.id)
+    if wait:
+        await interaction.response.send_message(f"⏳ Chờ thêm {wait}s rồi thử lại nhé.", ephemeral=True)
+        return False
+
+    roles = getattr(interaction.user, "roles", None)
+    task = asyncio.ensure_future(
+        check_access(interaction.user.id, interaction.guild_id, interaction.channel_id, roles)
+    )
+    done, _ = await asyncio.wait({task}, timeout=ACCESS_CHECK_BUDGET_SECONDS)
+
+    deferred = False
+    if not done:
+        if not await _timed_defer(interaction):
+            task.cancel()
+            return False
+        deferred = True
+
+    try:
+        error = await task
+    except Exception as e:
+        logger.warning(f"Lỗi khi kiểm tra quyền dùng lệnh: {e}")
+        error = "⚠️ Chưa kiểm tra được quyền dùng lệnh, thử lại sau ít giây nhé."
+
+    if not error:
+        # Kiểm tra lại: trong lúc chờ, người này có thể đã chạy xong 1 lệnh khác.
+        wait = check_cooldown(interaction.user.id)
+        if wait:
+            error = f"⏳ Chờ thêm {wait}s rồi thử lại nhé."
+
+    if error:
+        if deferred:
+            await interaction.followup.send(error)
+        else:
+            await interaction.response.send_message(error, ephemeral=True)
+        return False
+
+    mark_used(interaction.user.id)
+    return deferred or await _timed_defer(interaction)
+
+
+# Mỗi tin nhắn chỉ xử lý 1 cú bấm tại 1 thời điểm — bấm dồn dập sẽ xếp hàng,
+# không cùng đọc 1 vị trí cũ rồi ghi đè lẫn nhau. Khoá tự bị thu hồi khi không
+# còn ai giữ.
+_session_locks = weakref.WeakValueDictionary()
+
+
+def _session_lock(message_id: str) -> asyncio.Lock:
+    lock = _session_locks.get(message_id)
+    if lock is None:
+        lock = _session_locks[message_id] = asyncio.Lock()
+    return lock
+
+
+def _category_blocked(all_cats: dict, category_key: str, channel) -> bool:
+    info = all_cats.get(category_key)
+    return bool(info and info.get("nsfw") and not _channel_allows_nsfw(channel))
+
+
+async def _refresh_random_session(channel, session: dict, message_id: str) -> dict:
+    """
+    Phiên /random lưu danh sách chủ đề + ảnh từ LÚC TẠO. Lọc lại theo hiện trạng:
+    bỏ chủ đề đã bị xoá, và chủ đề NSFW nếu kênh không phải Age-Restricted.
+    Trả về session đã lọc (index = -1 nghĩa là mọi ảnh đứng trước + ảnh đang xem
+    đều bị bỏ, bấm "Sau" sẽ tới ảnh hợp lệ đầu tiên).
+    """
+    all_cats = await get_all_categories_async()
+    if not all_cats:  # không đọc được DB -> không được coi là "mọi chủ đề đã bị xoá"
+        return session
+
+    def ok(key):
+        return key in all_cats and not _category_blocked(all_cats, key, channel)
+
+    items, index = session["items"], session["index"]
+    kept = [i for i in items if ok(i["category_key"])]
+    result = dict(session, allowed_keys=[k for k in session.get("allowed_keys") or [] if ok(k)])
+    if len(kept) == len(items):
+        return result
+
+    new_index = sum(1 for i in items[:index + 1] if ok(i["category_key"])) - 1
+    for item in items:
+        if not ok(item["category_key"]):
+            await bot.loop.run_in_executor(None, db.remove_url_from_session, message_id, item["url"])
+    await bot.loop.run_in_executor(None, db.update_paginator_index, message_id, new_index)
+    current_removed = not ok(items[index]["category_key"]) if 0 <= index < len(items) else True
+    result.update(items=kept, index=new_index, current_removed=current_removed)
+    return result
 
 
 async def _next_crawl_eta_text() -> str:
@@ -230,6 +336,12 @@ async def _paginator_navigate(interaction: discord.Interaction, direction: int, 
         return
 
     message_id = str(interaction.message.id)
+    async with _session_lock(message_id):
+        await _paginator_navigate_locked(interaction, direction, view, message_id)
+
+
+async def _paginator_navigate_locked(interaction: discord.Interaction, direction: int,
+                                     view: discord.ui.View, message_id: str):
     session = await bot.loop.run_in_executor(None, db.get_paginator_session, message_id)
 
     if not session:
@@ -251,6 +363,10 @@ async def _paginator_navigate(interaction: discord.Interaction, direction: int, 
     images = session["images"]
     index = session["index"]
     category_key = session["category_key"]
+
+    if _category_blocked(await get_all_categories_async(), category_key, interaction.channel):
+        await interaction.followup.send(NSFW_BLOCKED_TEXT, ephemeral=True)
+        return
 
     if direction < 0:
         index = max(0, index - 1)
@@ -303,12 +419,16 @@ async def _paginator_navigate_random(interaction: discord.Interaction, direction
     _paginator_navigate ở trên, chỉ khác nguồn lấy ảnh mới (random toàn kho
     qua _pick_random_image thay vì next_image của đúng 1 category).
     """
+    session = await _refresh_random_session(interaction.channel, session, message_id)
     items = session["items"]
     index = session["index"]
     allowed_keys = session.get("allowed_keys") or []
     all_cats = await get_all_categories_async()
 
     if direction < 0:
+        if not items:
+            await interaction.followup.send("⚠️ Ảnh cũ không còn xem được ở đây, bấm \"Sau\" nhé.", ephemeral=True)
+            return
         index = max(0, index - 1)
         item = items[index]
         await interaction.edit_original_response(embed=_build_image_embed(item["label"], item["url"]), view=view)
@@ -375,6 +495,8 @@ PAGINATOR_VIEW = PersistentImagePaginator()
 # đầu — ngưỡng này chỉ để chống 1 người cố tình báo bừa ảnh còn dùng tốt.
 REPORT_DELETE_THRESHOLD = 3
 
+NSFW_BLOCKED_TEXT = "🔞 Chủ đề này giờ chỉ xem được ở kênh đã đánh dấu Age-Restricted (NSFW)."
+
 
 async def _do_report_image(interaction: discord.Interaction):
     """Logic nút "🚫 Báo lỗi": gỡ ảnh đang xem khỏi phiên, ghi nhận báo lỗi (hoặc
@@ -383,6 +505,11 @@ async def _do_report_image(interaction: discord.Interaction):
         return
 
     message_id = str(interaction.message.id)
+    async with _session_lock(message_id):
+        await _report_image_locked(interaction, message_id)
+
+
+async def _report_image_locked(interaction: discord.Interaction, message_id: str):
     session = await bot.loop.run_in_executor(None, db.get_paginator_session, message_id)
     if not session:
         await interaction.followup.send("⚠️ Không tìm thấy dữ liệu phiên xem ảnh này nữa.", ephemeral=True)
@@ -392,9 +519,19 @@ async def _do_report_image(interaction: discord.Interaction):
         return
 
     is_random = session.get("mode") == "random"
+    if is_random:
+        session = await _refresh_random_session(interaction.channel, session, message_id)
+        if session.get("current_removed"):
+            await interaction.followup.send(
+                "⚠️ Ảnh này không còn xem được ở đây nữa, bấm \"Sau\" để xem ảnh khác.", ephemeral=True
+            )
+            return
+    elif _category_blocked(await get_all_categories_async(), session["category_key"], interaction.channel):
+        await interaction.followup.send(NSFW_BLOCKED_TEXT, ephemeral=True)
+        return
     entries = session["items"] if is_random else session["images"]
     index = session["index"]
-    if index >= len(entries):
+    if not 0 <= index < len(entries):
         await interaction.followup.send("⚠️ Không xác định được ảnh đang xem.", ephemeral=True)
         return
     url = entries[index]["url"] if is_random else entries[index]
@@ -676,6 +813,7 @@ async def _pick_random_image(all_cats: dict, allowed_keys: list, exclude_urls: l
     của phiên /random. Trả về (category_key, label, url) hoặc None nếu hết
     ảnh khả dụng trong phạm vi allowed_keys.
     """
+    allowed_keys = [k for k in allowed_keys if k in all_cats]  # bỏ chủ đề đã bị xoá
     if not allowed_keys:
         return None
     doc = await bot.loop.run_in_executor(None, db.get_random_image, exclude_urls, allowed_keys, reserve)

@@ -545,13 +545,15 @@ def update_paginator_index(message_id: str, index: int) -> None:
 
 @_timed
 def append_image_and_set_index(message_id: str, url: str, index: int) -> None:
-    """Thêm 1 ảnh MỚI vào cuối mảng images + di chuyển tới đúng ảnh đó, dùng
-    $push (nguyên tử) thay vì ghi đè cả mảng — an toàn nếu có tác vụ prefetch
-    nền khác cũng đang $push vào cùng session ngay lúc này."""
+    """Chèn 1 ảnh MỚI vào đúng vị trí `index` của mảng images + di chuyển tới đó,
+    trong 1 lệnh $push nguyên tử. Phải chèn theo vị trí chứ không nối vào cuối:
+    nếu tác vụ prefetch nền vừa $push thêm ảnh khác, nối vào cuối sẽ làm `index`
+    trỏ sang ảnh đó thay vì ảnh người dùng đang thấy ("Báo lỗi" nhắm nhầm ảnh)."""
     db = get_db()
     db[PAGINATOR_SESSIONS_COLLECTION].update_one(
         {"_id": message_id},
-        {"$push": {"images": url}, "$set": {"index": index, "updated_at": now_utc()}},
+        {"$push": {"images": {"$each": [url], "$position": index}},
+         "$set": {"index": index, "updated_at": now_utc()}},
     )
 
 
@@ -625,7 +627,8 @@ def append_random_item_and_set_index(message_id: str, item: dict, index: int) ->
     db = get_db()
     db[PAGINATOR_SESSIONS_COLLECTION].update_one(
         {"_id": message_id},
-        {"$push": {"items": item}, "$set": {"index": index, "updated_at": now_utc()}},
+        {"$push": {"items": {"$each": [item], "$position": index}},
+         "$set": {"index": index, "updated_at": now_utc()}},
     )
 
 

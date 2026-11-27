@@ -21,11 +21,11 @@ from viewer import (
     PAGINATOR_VIEW,
     _build_image_embed,
     _fetch_next_image_url,
+    _gate_image_command,
     _maybe_schedule_random_prefetch,
     _next_crawl_eta_text,
     _pick_random_image,
     _send_image_result,
-    _timed_defer,
 )
 
 
@@ -41,18 +41,7 @@ from viewer import (
 @app_commands.describe(chu_de="Chọn chủ đề ảnh (gõ để tìm)")
 @app_commands.autocomplete(chu_de=category_autocomplete)
 async def img_slash(interaction: discord.Interaction, chu_de: str):
-    roles = getattr(interaction.user, "roles", None)
-    access_err = await check_access(interaction.user.id, interaction.guild_id, interaction.channel_id, roles)
-    if access_err:
-        await interaction.response.send_message(access_err, ephemeral=True)
-        return
-    wait = check_cooldown(interaction.user.id)
-    if wait:
-        await interaction.response.send_message(f"⏳ Chờ thêm {wait}s rồi thử lại nhé.", ephemeral=True)
-        return
-    mark_used(interaction.user.id)
-
-    if not await _timed_defer(interaction):
+    if not await _gate_image_command(interaction):
         return
 
     all_cats = await get_all_categories_async()
@@ -161,18 +150,7 @@ async def _send_random_image_result(send_func, category_key: str, label: str, ur
 
 @bot.tree.command(name="random", description="Lấy 1 ảnh ngẫu nhiên bất kỳ trong toàn bộ kho")
 async def random_slash(interaction: discord.Interaction):
-    roles = getattr(interaction.user, "roles", None)
-    access_err = await check_access(interaction.user.id, interaction.guild_id, interaction.channel_id, roles)
-    if access_err:
-        await interaction.response.send_message(access_err, ephemeral=True)
-        return
-    wait = check_cooldown(interaction.user.id)
-    if wait:
-        await interaction.response.send_message(f"⏳ Chờ thêm {wait}s rồi thử lại nhé.", ephemeral=True)
-        return
-    mark_used(interaction.user.id)
-
-    if not await _timed_defer(interaction):
+    if not await _gate_image_command(interaction):
         return
 
     category_key, label, url, allowed_keys = await _get_random_image_result(interaction.channel)
