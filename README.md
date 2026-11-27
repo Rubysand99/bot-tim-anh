@@ -143,6 +143,8 @@ DISCORD_TOKEN="..." MONGO_URI="mongodb+srv://..." python bot.py
 | `!img <chủ_đề>` | Prefix | Vd: `!img meo`. Gõ sai/bỏ trống sẽ liệt kê chủ đề hợp lệ |
 | `/random` | Slash | Lấy 1 ảnh ngẫu nhiên TRÊN TOÀN BỘ KHO (mọi chủ đề), không thiên vị chủ đề ít ảnh |
 | `!random` | Prefix | Tương tự `/random` |
+| `/album [chủ_đề] [số]` | Slash | Gửi nhiều ảnh trong 1 tin (1–10, mặc định 5), bỏ trống chủ đề = trộn ngẫu nhiên. Không có nút bấm |
+| `!album [chủ_đề] [số]` | Prefix | Tương tự, vd: `!album meo 10` |
 | `/stats` | Slash | Thống kê chi tiết: tổng/khả dụng/TB số lần gửi/ảnh mới nhất mỗi chủ đề + lần crawl gần nhất |
 | `!stats` | Prefix | Tương tự `/stats` |
 | `/ping` | Slash | Xem độ trễ bot |
@@ -151,7 +153,7 @@ DISCORD_TOKEN="..." MONGO_URI="mongodb+srv://..." python bot.py
 | `!version` | Prefix | Tương tự `/version` |
 
 **Cooldown:** người dùng thường bị giới hạn 8 giây/lần cho `/img`, `!img`,
-`/random`, `!random`. Admin (`ADMIN_USER_IDS`) không bị giới hạn này.
+`/random`, `!random`, `/album`, `!album`. Admin (`ADMIN_USER_IDS`) không bị giới hạn này.
 
 **Nút Trước/Sau:** bấm được kể cả sau khi bot restart, vì trạng thái phiên
 xem ảnh được lưu trong MongoDB (`paginator_sessions`) thay vì bộ nhớ RAM của

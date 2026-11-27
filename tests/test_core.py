@@ -573,5 +573,44 @@ class FavoriteTests(unittest.TestCase):
         self.assertIn("👎 1", log[0][0])
 
 
+class AlbumTests(unittest.TestCase):
+    CATS = {"meo": {"label": "Mèo", "nsfw": False}, "x": {"label": "X", "nsfw": True}}
+
+    def _build(self, chu_de, count, stock):
+        import cmd_images
+        stock = list(stock)
+
+        async def cats():
+            return self.CATS
+
+        async def fetch(cat, exclude, reserve=False):
+            return stock.pop(0) if stock else None
+
+        async def eta():
+            return "sắp có"
+
+        with patch.object(cmd_images, "get_all_categories_async", cats), \
+                patch.object(cmd_images, "_fetch_next_image_url", fetch), \
+                patch.object(cmd_images, "_next_crawl_eta_text", eta):
+            return run(cmd_images._build_album(chu_de, count, SimpleNamespace(is_nsfw=lambda: False)))
+
+    def test_count_is_capped_and_short_stock_is_ok(self):
+        embeds, error = self._build("meo", 99, [f"u{i}" for i in range(20)])
+        self.assertEqual((len(embeds), error), (10, None))
+        embeds, _ = self._build("meo", 5, ["a", "b"])
+        self.assertEqual(len(embeds), 2)
+
+    def test_errors(self):
+        self.assertIn("Hết ảnh".lower(), self._build("meo", 3, [])[1].lower())
+        self.assertIn("NSFW", self._build("x", 3, ["a"])[1])
+        self.assertIn("không hợp lệ", self._build("zzz", 3, ["a"])[1])
+
+    def test_prefix_args(self):
+        import cmd_images
+        self.assertEqual(cmd_images._parse_album_args(()), (None, 5))
+        self.assertEqual(cmd_images._parse_album_args(("10",)), (None, 10))
+        self.assertEqual(cmd_images._parse_album_args(("Meo", "3")), ("meo", 3))
+
+
 if __name__ == "__main__":
     unittest.main()

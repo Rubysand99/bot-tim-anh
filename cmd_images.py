@@ -190,3 +190,99 @@ async def random_prefix(ctx):
         return await ctx.send(embed=embed, view=view)
 
     await _send_random_image_result(send_func, category_key, label, url, allowed_keys, ctx.author.id)
+
+
+# ============================================================
+# Lệnh /album và !album — gửi NHIỀU ảnh trong 1 tin nhắn, không cần bấm nút.
+# ============================================================
+
+ALBUM_MAX_IMAGES = 10      # Discord giới hạn 10 embed / tin nhắn
+ALBUM_DEFAULT_IMAGES = 5
+
+
+async def _build_album(chu_de, count: int, channel):
+    """chu_de=None -> trộn mọi chủ đề được phép ở kênh này.
+    Trả về (embeds, error_text); error_text != None nếu không có gì để gửi."""
+    all_cats = await get_all_categories_async()
+    nsfw_ok = _channel_allows_nsfw(channel)
+    if chu_de:
+        info = all_cats.get(chu_de)
+        if not info:
+            return None, f"❌ Chủ đề không hợp lệ: **{chu_de}**"
+        if info.get("nsfw") and not nsfw_ok:
+            return None, f"🔞 Chủ đề **{info['label']}** chỉ dùng được ở kênh đã đánh dấu Age-Restricted (NSFW)."
+    allowed_keys = [k for k, v in all_cats.items() if nsfw_ok or not v.get("nsfw")]
+
+    count = max(1, min(count, ALBUM_MAX_IMAGES))
+    picked = []  # [(label, url)]
+    urls = []
+    while len(picked) < count:
+        if chu_de:
+            url = await _fetch_next_image_url(chu_de, urls)
+            label = all_cats[chu_de]["label"]
+        else:
+            result = await _pick_random_image(all_cats, allowed_keys, urls)
+            _, label, url = result if result else (None, None, None)
+        if not url or url in urls:
+            break
+        picked.append((label, url))
+        urls.append(url)
+
+    if not picked:
+        eta = await _next_crawl_eta_text()
+        return None, f"❌ Hiện hết ảnh khả dụng. Lần crawl kế tiếp {eta}."
+
+    embeds = []
+    for number, (label, url) in enumerate(picked, 1):
+        embed = discord.Embed(color=discord.Color.red())
+        embed.set_image(url=url)
+        embed.set_footer(text=f"{number}/{len(picked)} · {label}")
+        embeds.append(embed)
+    return embeds, None
+
+
+@bot.tree.command(name="album", description="Gửi nhiều ảnh cùng lúc (tối đa 10)")
+@app_commands.describe(chu_de="Chủ đề (bỏ trống = trộn ngẫu nhiên)", so_luong="Số ảnh, 1-10 (mặc định 5)")
+@app_commands.autocomplete(chu_de=category_autocomplete)
+async def album_slash(interaction: discord.Interaction, chu_de: str = None,
+                      so_luong: app_commands.Range[int, 1, 10] = ALBUM_DEFAULT_IMAGES):
+    if not await _gate_image_command(interaction):
+        return
+    embeds, error = await _build_album(chu_de, so_luong, interaction.channel)
+    if error:
+        await interaction.followup.send(error)
+        return
+    await interaction.followup.send(embeds=embeds)
+
+
+def _parse_album_args(args) -> tuple:
+    """`!album`, `!album 10`, `!album meo`, `!album meo 3` -> (chủ đề, số ảnh)."""
+    chu_de, count = None, ALBUM_DEFAULT_IMAGES
+    for arg in args:
+        if arg.isdecimal():
+            count = int(arg)
+        else:
+            chu_de = arg.lower()
+    return chu_de, count
+
+
+@bot.command(name="album", help="!album [chủ_đề] [số 1-10] — gửi nhiều ảnh cùng lúc")
+async def album_prefix(ctx, *args: str):
+    roles = getattr(ctx.author, "roles", None)
+    access_err = await check_access(ctx.author.id, ctx.guild.id if ctx.guild else None, ctx.channel.id, roles)
+    if access_err:
+        await ctx.send(access_err)
+        return
+    wait = check_cooldown(ctx.author.id)
+    if wait:
+        await ctx.send(f"⏳ Chờ thêm {wait}s rồi thử lại nhé.")
+        return
+    mark_used(ctx.author.id)
+
+    await ctx.typing()
+    chu_de, count = _parse_album_args(args)
+    embeds, error = await _build_album(chu_de, count, ctx.channel)
+    if error:
+        await ctx.send(error)
+        return
+    await ctx.send(embeds=embeds)
