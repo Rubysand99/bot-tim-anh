@@ -15,6 +15,7 @@ import discord
 import logging
 import os
 import time
+from safety import is_unsafe_category
 
 
 logging.basicConfig(
@@ -288,7 +289,8 @@ async def get_all_categories_async() -> dict:
     def fetch():
         merged = dict(CATEGORIES)
         merged.update(db.get_custom_categories())
-        return merged
+        # Chủ đề nhắm vào trẻ vị thành niên không bao giờ được hiển thị/phục vụ.
+        return {k: v for k, v in merged.items() if not is_unsafe_category(k, v)}
 
     try:
         result = await bot.loop.run_in_executor(None, fetch)

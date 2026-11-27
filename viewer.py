@@ -365,7 +365,11 @@ async def _paginator_navigate_locked(interaction: discord.Interaction, direction
     index = session["index"]
     category_key = session["category_key"]
 
-    if _category_blocked(await get_all_categories_async(), category_key, interaction.channel):
+    all_cats = await get_all_categories_async()
+    if all_cats and category_key not in all_cats:
+        await interaction.followup.send("⚠️ Chủ đề này không còn nữa.", ephemeral=True)
+        return
+    if _category_blocked(all_cats, category_key, interaction.channel):
         await interaction.followup.send(NSFW_BLOCKED_TEXT, ephemeral=True)
         return
 

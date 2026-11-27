@@ -10,6 +10,7 @@ import crawl_job
 from datetime import datetime, timezone, timedelta
 import db
 import discord
+from safety import UNSAFE_CATEGORY_TEXT, is_unsafe_text
 from core import (
     _invalidate_categories_cache,
     bot,
@@ -89,6 +90,10 @@ async def addcategory_slash(interaction: discord.Interaction, slug: str, label: 
         await interaction.response.send_message("⚠️ Cần ít nhất 1 từ khóa.", ephemeral=True)
         return
 
+    if is_unsafe_text(slug, label, *keywords_list):
+        await interaction.response.send_message(UNSAFE_CATEGORY_TEXT, ephemeral=True)
+        return
+
     if not await _timed_defer(interaction):
         return
     await bot.loop.run_in_executor(None, db.add_custom_category, slug, label, keywords_list, nsfw)
@@ -126,6 +131,10 @@ async def addcategory_prefix(ctx, *, args: str = None):
         await ctx.send("⚠️ Cần ít nhất 1 từ khóa.")
         return
 
+    if is_unsafe_text(slug, label, *keywords_list):
+        await ctx.send(UNSAFE_CATEGORY_TEXT)
+        return
+
     await ctx.typing()
     await bot.loop.run_in_executor(None, db.add_custom_category, slug, label, keywords_list, nsfw)
     _invalidate_categories_cache()
@@ -161,6 +170,10 @@ async def editcategory_slash(interaction: discord.Interaction, slug: str, label:
         )
         return
 
+    if is_unsafe_text(label, *(keywords_list or [])):
+        await interaction.response.send_message(UNSAFE_CATEGORY_TEXT, ephemeral=True)
+        return
+
     if not await _timed_defer(interaction, ephemeral=True):
         return
     ok = await bot.loop.run_in_executor(None, db.edit_custom_category, slug, label, keywords_list, nsfw)
@@ -194,6 +207,10 @@ async def editcategory_prefix(ctx, *, args: str = None):
     keywords_list = _parse_keywords_input(keywords_raw) if keywords_raw else None
     if not label and not keywords_list and nsfw is None:
         await ctx.send("⚠️ Cần cung cấp ít nhất 1 trong 3: label, keyword hoặc nsfw để sửa.")
+        return
+
+    if is_unsafe_text(label, *(keywords_list or [])):
+        await ctx.send(UNSAFE_CATEGORY_TEXT)
         return
 
     await ctx.typing()

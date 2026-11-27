@@ -11,21 +11,8 @@
 #          Age-Restricted (nsfw).
 CATEGORIES = {}
 
-# Danh sách category CŨ từng cấu hình cứng trong file này — giữ lại DUY
-# NHẤT để lệnh /migratecategories (bot.py) đọc 1 LẦN rồi chuyển hết sang
-# MongoDB dưới dạng category thêm qua lệnh (custom). Sau khi đã chạy
-# /migratecategories thành công (bot báo "Đã chuyển ... chủ đề"), khối này
-# không còn tác dụng gì nữa — có thể xoá hẳn nếu muốn dọn code, không bắt
-# buộc phải xoá (để trống hay để nguyên đều không ảnh hưởng gì, vì CATEGORIES
-# ở trên mới là dict thật sự được bot dùng).
-_LEGACY_STATIC_CATEGORIES = {
-    "sylphiette": {"label": "Sylphiette>_<", "keywords": ["sylphiette greyrat"], "nsfw": False},
-    "gaixinh": {"label": "Hot girl vn", "keywords": ["khoe dáng"], "nsfw": False},
-    "gaicute": {"label": "bổ sung vitamin A 😋", "keywords": ["gái xinh"], "nsfw": False},
-    "meo": {"label": "Mèo méo meo mèo meo", "keywords": ["cute cats"], "nsfw": False},
-    "cho": {"label": "gâu gâu ẳng ẳng", "keywords": ["cute dogs"], "nsfw": False},
-    "canhdep": {"label": "Cảnh đẹp thiên nhiên 🌠", "keywords": ["natural scenery"], "nsfw": False},
-}
+# Danh sách chủ đề cũ đã được gỡ (v1.19.0); giữ biến rỗng cho /migratecategories.
+_LEGACY_STATIC_CATEGORIES = {}
 
 
 def get_keywords(info: dict) -> list:

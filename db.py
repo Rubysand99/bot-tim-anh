@@ -760,6 +760,17 @@ def get_blocked_urls(urls: list) -> set:
     return {d["_id"] for d in docs}
 
 
+@_timed
+def reset_library() -> dict:
+    """Xoá TOÀN BỘ ảnh, chủ đề, phiên xem, bảng showcase và trạng thái crawl.
+    Giữ cấu hình server và danh sách ảnh đã chặn. Dùng delete_many (không drop)
+    để không mất index chống trùng. Trả về {collection: số document đã xoá}."""
+    database = get_db()
+    names = (COLLECTION_NAME, CUSTOM_CATEGORIES_COLLECTION, PAGINATOR_SESSIONS_COLLECTION,
+             SHOWCASE_BOARDS_COLLECTION, META_COLLECTION)
+    return {name: database[name].delete_many({}).deleted_count for name in names}
+
+
 # ============================================================
 # Bảng giới thiệu chủ đề (showcase board) — admin đăng 1 embed cố định vào
 # kênh, ai bấm nút "Bắt đầu" cũng nhận 1 phiên xem ảnh riêng (ephemeral).

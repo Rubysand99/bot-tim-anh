@@ -43,6 +43,7 @@ from db import (
     get_blocked_urls,
 )
 from pinterest_crawler import search_pinterest_images_with_retry
+from safety import is_unsafe_text
 
 logging.basicConfig(
     level=logging.INFO,
@@ -191,6 +192,9 @@ def crawl_category(slug: str, keywords: list):
     total_skipped = 0
     error_count = 0
     for keyword in keywords:
+        if is_unsafe_text(slug, keyword):
+            logger.warning(f"Bỏ qua chủ đề '{slug}': liên quan trẻ vị thành niên, không crawl.")
+            continue
         inserted, skipped, had_error = _crawl_one_keyword(slug, keyword, collection)
         total_inserted += inserted
         total_skipped += skipped

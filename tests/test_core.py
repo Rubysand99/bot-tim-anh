@@ -646,5 +646,36 @@ class AlbumTests(unittest.TestCase):
         self.assertEqual(cmd_images._parse_album_args(("Meo", "3")), ("meo", 3))
 
 
+class SafetyTests(unittest.TestCase):
+    def test_minor_related_categories_are_rejected(self):
+        import safety
+        for text in ("học sinh nữ", "hoc_sinh", "girl teen", "loli"):
+            self.assertTrue(safety.is_unsafe_text(text), text)
+        for text in ("cute cats", "cute dogs", "natural scenery", "Mèo méo meo", "canhdep"):
+            self.assertFalse(safety.is_unsafe_text(text), text)
+
+    def test_unsafe_category_is_hidden_and_not_crawled(self):
+        core.db = SimpleNamespace(get_custom_categories=lambda: {
+            "meo": {"label": "Mèo", "keywords": ["cats"]},
+            "a": {"label": "A", "keywords": ["học sinh"]},
+        })
+        core._categories_cache.update({"data": None, "at": 0.0})
+        self.assertEqual(list(run(core.get_all_categories_async())), ["meo"])
+        with patch.object(crawl_job, "get_db", lambda: {crawl_job.COLLECTION_NAME: None}), \
+                patch.object(crawl_job, "_crawl_one_keyword", side_effect=AssertionError):
+            self.assertEqual(crawl_job.crawl_category("a", ["học sinh"]), (0, 0, False))
+
+    def test_reset_needs_confirmation(self):
+        import cmd_admin
+        called = []
+        fake = SimpleNamespace(reset_library=lambda: called.append(1) or {
+            "images": 1, "custom_categories": 1, "paginator_sessions": 0, "showcase_boards": 0})
+        with patch.object(cmd_admin, "db", fake), patch.object(cmd_admin, "bot", SimpleNamespace(loop=FakeLoop())):
+            run(cmd_admin._do_reset("co"))
+            self.assertEqual(called, [])
+            run(cmd_admin._do_reset("xoa het"))
+        self.assertEqual(called, [1])
+
+
 if __name__ == "__main__":
     unittest.main()

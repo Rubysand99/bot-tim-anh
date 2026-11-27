@@ -12,6 +12,7 @@ import random
 from core import (
     ALLOWED_CHANNEL_IDS,
     ALLOWED_ROLE_IDS,
+    _invalidate_categories_cache,
     _invalidate_guild_config_cache,
     bot,
     category_autocomplete,
@@ -245,3 +246,45 @@ async def config_prefix(ctx, action: str = None):
         return
 
     await ctx.send("⚠️ Hành động không hợp lệ. Dùng: `view | add_channel | remove_channel | clear_channels | add_role | remove_role | clear_roles`")
+
+
+# ============================================================
+# Lệnh admin: /resetkho, !resetkho — xoá sạch kho để làm lại từ đầu.
+# ============================================================
+
+RESET_CONFIRM_TEXT = "XOA HET"
+
+
+async def _do_reset(confirm: str) -> str:
+    if (confirm or "").strip().upper() != RESET_CONFIRM_TEXT:
+        return (
+            "⚠️ Lệnh này xoá TOÀN BỘ ảnh và chủ đề, không khôi phục được. "
+            f"Gõ đúng `{RESET_CONFIRM_TEXT}` để xác nhận."
+        )
+    counts = await bot.loop.run_in_executor(None, db.reset_library)
+    _invalidate_categories_cache()
+    return (
+        f"🗑️ Đã xoá sạch: {counts['images']} ảnh, {counts['custom_categories']} chủ đề, "
+        f"{counts['paginator_sessions']} phiên xem, {counts['showcase_boards']} bảng showcase.\n"
+        "Tin nhắn đã đăng trong Discord không tự mất, hãy xoá tay."
+    )
+
+
+@bot.tree.command(name="resetkho", description="[Admin] Xoá TOÀN BỘ ảnh và chủ đề để làm lại từ đầu")
+@app_commands.describe(xac_nhan="Gõ XOA HET để xác nhận")
+async def resetkho_slash(interaction: discord.Interaction, xac_nhan: str):
+    if not is_admin(interaction.user.id):
+        await interaction.response.send_message("⚠️ Chỉ admin mới dùng được lệnh này.", ephemeral=True)
+        return
+    if not await _timed_defer(interaction, ephemeral=True):
+        return
+    await interaction.followup.send(await _do_reset(xac_nhan), ephemeral=True)
+
+
+@bot.command(name="resetkho", help="[Admin] !resetkho XOA HET — xoá toàn bộ ảnh và chủ đề")
+async def resetkho_prefix(ctx, *, xac_nhan: str = None):
+    if not is_admin(ctx.author.id):
+        await ctx.send("⚠️ Chỉ admin mới dùng được lệnh này.")
+        return
+    await ctx.typing()
+    await ctx.send(await _do_reset(xac_nhan))

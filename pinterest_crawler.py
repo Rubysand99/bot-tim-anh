@@ -21,6 +21,8 @@ from urllib.parse import quote
 
 import requests
 
+from safety import is_unsafe_text
+
 BASE_URL = "https://www.pinterest.com/resource/BaseSearchResource/get/"
 SEARCH_PAGE_URL = "https://www.pinterest.com/search/pins/"
 
@@ -61,6 +63,8 @@ def _reject_reason(pin: dict, image: dict):
     if pin.get("is_promoted") or pin.get("promoter"):
         return "quảng cáo"
     text = " ".join(str(pin.get(f) or "") for f in TEXT_FIELDS)
+    if is_unsafe_text(text):
+        return "liên quan trẻ em"
     if JUNK_TEXT_PATTERN.search(text):
         return "từ khoá"
     width, height = image.get("width"), image.get("height")

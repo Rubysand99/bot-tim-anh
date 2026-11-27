@@ -185,6 +185,7 @@ tới nó. Ảnh chưa ai xem tự quay lại kho.
 
 | Lệnh | Loại | Mô tả |
 |---|---|---|
+| `/resetkho <XOA HET>`, `!resetkho XOA HET` | Slash/Prefix | Xoá toàn bộ ảnh, chủ đề, phiên xem, bảng showcase, trạng thái crawl. Không khôi phục được |
 | `/addcategory <slug> <label> <keyword> [nsfw]` | Slash | Thêm chủ đề mới, có hiệu lực ngay. `nsfw` mặc định Không. Tự crawl ngay chủ đề này nếu lần crawl định kỳ gần nhất đã ≥ 1 tiếng trước |
 | `!addcategory slug \| Label \| keyword [\| nsfw]` | Prefix | Tương tự, cú pháp phân cách bằng `\|`. Thêm `\| nsfw` ở cuối để đánh dấu NSFW |
 | `/editcategory <slug> [label] [keyword] [nsfw]` | Slash | Sửa label/keyword/nsfw của chủ đề đã thêm qua `/addcategory` (bỏ trống phần nào để giữ nguyên) |
@@ -284,6 +285,11 @@ server đó — các server khác không bị ảnh hưởng. Từ v1.11.1, "tha
 toàn" cũng áp dụng cho cả kênh lẫn role (đặt riêng kênh mà không đặt role =
 không giới hạn role) và `clear_channels`/`clear_roles` thật sự bỏ giới hạn,
 không quay về biến môi trường nữa.
+
+## Nội dung bị cấm
+
+Bot không nhận, không hiển thị và không crawl chủ đề/từ khoá/pin liên quan đến trẻ
+vị thành niên (`safety.py`). Bộ lọc chỉ đọc chữ, admin vẫn phải tự kiểm tra ảnh.
 
 ## Chủ đề NSFW
 
